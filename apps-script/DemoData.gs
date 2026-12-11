@@ -81,6 +81,7 @@ function demoSettings_(isDemo) {
     { key: 'Payday', value: isDemo ? '15th & 30th' : '', note: '1st, 15th & 30th, Every 2 weeks, or a day of the month (e.g. 10).' },
     { key: 'Demo data', value: isDemo ? 'TRUE' : 'FALSE', note: 'TRUE while the sample data is loaded.' },
     { key: 'Dismissed alerts', value: '', note: 'Alerts you closed in the app (kept by the app).' },
+    { key: 'Goal contributions', value: '', note: 'Money added to or taken from savings goals, by date (kept by the app).' },
     { key: 'Ignored in checks', value: '', note: 'Transactions excluded from unusual-spending checks (kept by the app).' }
   ];
 }
