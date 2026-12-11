@@ -153,11 +153,8 @@ function auBody(){
     return auTop(false)+'<div class="au-bd"><div class="au-big">'+I('check',44)+'</div><div class="au-center"><h1>'+(AU.admin?'Accounts are on!':'You’re in, '+esc(u.username||'')+'!')+'</h1>'+
       '<p class="au-sub">'+(AU.admin?'You’re the admin. Your budget is now your account, and friends can sign up from the same link.':'Your email is verified and your own budget sheet is ready.')+'</p></div>'+
       '<div class="au-card"><div class="li"><span>Account</span><b>'+esc(u.username||'')+(AU.admin?' <span class="au-pill">Admin</span>':'')+'</b></div><div class="li"><span>Email</span><b>'+esc(u.email||'')+' <span class="au-pill">Verified</span></b></div>'+
-      '<div class="li"><span>Your sheet</span><b>'+I('sheet',15)+esc(u.sheetName||(AU.admin?'Your current sheet':'Badyet – '+(u.username||'')))+'</b></div></div>'+
-      (AU.admin?auTile('Accounts are listed in a new <b>Badyet Accounts</b> sheet in your Google Drive. Only you can open it.'):
-        AU.shared?auTile('We shared the sheet with your email, so you can open it in <b>Google Sheets</b> anytime.'):auTile('We couldn’t share the sheet with this email automatically. You can still use everything in the app.'))+
-      '<div class="au-grow"></div><button type="button" class="au-b1" data-au="enter">'+(AU.admin?'Back To My Budget':'Set Up My Budget')+'</button>'+
-      (u.sheetUrl?'<a class="au-b2" href="'+esc(u.sheetUrl)+'" target="_blank" rel="noopener">'+I('ext',16)+'Open My Sheet</a>':'')+'</div>';
+      '</div>'+
+      '<div class="au-grow"></div><button type="button" class="au-b1" data-au="enter">'+(AU.admin?'Back To My Budget':'Set Up My Budget')+'</button>'+'</div>';
   }
   if(s==='forgot'){
     return auTop(true)+'<form class="au-bd" data-au-form="forgot" novalidate>'+auMark('key')+'<h1>Forgot password?</h1>'+
@@ -352,11 +349,8 @@ function accountPanelHTML(){
   const li=function(k,v){return '<div class="acc-li"><span>'+k+'</span><b>'+v+'</b></div>';};
   return '<div class="panel" style="margin-bottom:16px"><div class="panel-head"><h3>Account</h3>'+(u.role==='Admin'?'<span class="badge acc-admin" style="margin-left:auto">Admin</span>':'')+'</div><div class="panel-body">'+
     li('Username',esc(u.username||'—'))+li('Email',esc(u.email||'—')+' <span class="badge b-mut">Verified</span>')+
-    (SHEET_LINK?li('Your sheet',I('sheet',15)+' Google Sheet'):'')+
-    '<div class="split-btns" style="margin-top:14px">'+(SHEET_LINK?'<a class="btn btn-primary" href="'+esc(SHEET_LINK)+'" target="_blank" rel="noopener">'+I('ext',15)+' Open My Sheet</a>':'')+
+    '<div class="split-btns" style="margin-top:14px">'+
       '<button class="btn" data-act="acc-pass">'+I('lock',15)+' Change Password</button><button class="btn" data-act="acc-logout">'+AI('out',15)+' Log Out</button></div>'+
-    (u.role==='Admin'?'<p class="pin-txt" style="margin-top:12px">You’re the admin. Everyone’s account is listed in the <b>Badyet Accounts</b> sheet in your Google Drive.</p>'+
-      (Sync.accountsUrl?'<a class="btn" style="margin-top:4px" href="'+esc(Sync.accountsUrl)+'" target="_blank" rel="noopener">'+AI('users',15)+' Open Accounts List</a>':''):'')+
   '</div></div>';
 }
 function openChangePassword(){

@@ -63,6 +63,7 @@ function normFreq(v){const k=String(v||'').toLowerCase().replace(/[^a-z0-9]/g,''
 
 /* ---------------- Icons ---------------- */
 const ICONS={
+calc:'<rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M8.5 7h7"/><path d="M8.5 11.5h.01M12 11.5h.01M15.5 11.5h.01M8.5 15h.01M12 15h.01M15.5 15h.01M8.5 18h.01M12 18h.01M15.5 18h.01" stroke-width="2.4"/>',
 food:'<path d="M7 3v7a2 2 0 0 1-2 2M7 3v7a2 2 0 0 0 2 2M7 12v9M5 3v4M9 3v4"/><path d="M17 21V3c-2.2 1.6-3 4.2-3 7.5V13h3"/>',
 cart:'<path d="M3 4h2.2l2.3 10.5h10.8L20.5 7H6.4"/><circle cx="9.5" cy="19" r="1.4"/><circle cx="17" cy="19" r="1.4"/>',
 bulb:'<path d="M9.5 18h5M10.5 21h3"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.1V16h5v-.1c0-.8.4-1.5 1.1-2.1A6 6 0 0 0 12 3z"/>',
@@ -182,14 +183,10 @@ function svgWave(vals,sel){
 }
 function defaultSettings(){return{
   currency:'PHP',dateFormat:'MMM d, yyyy',reportingPeriod:'month',
-  warnThreshold:80,dangerThreshold:100,theme:'light',monthStartDay:1,
-  expenseCats:[
-    {name:'Needs',essential:true},{name:'Wants',essential:false},{name:'Debt Payments',essential:true},
-    {name:'Food & Dining',essential:false},{name:'Groceries',essential:true},{name:'Housing & Rent',essential:true},
-    {name:'Utilities',essential:true},{name:'Transportation',essential:true},{name:'Healthcare',essential:true},
-    {name:'Subscriptions',essential:false},{name:'Shopping',essential:false},{name:'Entertainment',essential:false},
-    {name:'Debt Interest',essential:true},{name:'Personal Care',essential:false},{name:'Education',essential:true},
-    {name:'Reconciliation',essential:true},{name:'Other',essential:false}],
+  warnThreshold:80,dangerThreshold:100,theme:'light',palette:'mono',monthStartDay:1,
+  expenseCats:[   // your plan's tanks and subcategories become the real list; these are just the ones the app itself needs
+    {name:'Needs',essential:true},{name:'Wants',essential:false},{name:'Debts',essential:true},
+    {name:'Savings',essential:true},{name:'Reconciliation',essential:true},{name:'Other',essential:false}],
   incomeCats:['Salary','Freelance','Business','Allowance','Investment Income','Other Income'],
   catIds:{},catIcons:{}};}
 function blankPlan(){return{income:0,payday:'1',payDay:1,split:{needs:50,wants:30,savings:20},lines:[]};}
@@ -256,6 +253,104 @@ function planGroupOf(cat){
   if(l)return l.group==='debts'?'needs':l.group;
   const c=state.settings.expenseCats.find(x=>x.name===cat);return c&&c.essential?'needs':'wants';
 }
+/* ---------------- Simple tracker: income − Needs − Wants − Debts − Savings = Left ----------------
+   New entries use the categories Needs / Wants / Debts / Savings. Older entries are sorted into a
+   bucket by their category (essential → Needs, else Wants), card payments count as Debts, and old
+   transfers into a savings account count as Savings (taken back out: less Savings). */
+const BUCKETS=['needs','wants','debts','savings'];
+const PALETTES=[['mono','Mono','#000000','#f3f3f3'],['sage','Sage','#3E5C4B','#CFE1D5'],['ocean','Ocean','#2E4A68','#CCDAEA'],['clay','Clay','#8A4A36','#EDD3C8'],['plum','Plum','#5C3F66','#DDCFE3']];
+const BUCKET_CAT={needs:'Needs',wants:'Wants',debts:'Debts',savings:'Savings'};
+const BUCKET_HINT={needs:'Rent, food, bills, transport',wants:'Eating out, shopping, fun',debts:'Loans, card payments',savings:'Money you set aside'};
+function bucketOfCat(cat){
+  if(!cat||cat==='Reconciliation')return null;
+  if(cat==='Needs')return 'needs';
+  if(cat==='Wants')return 'wants';
+  if(cat==='Debts'||cat==='Debt Payments'||cat==='Debt Interest')return 'debts';
+  if(cat==='Savings')return 'savings';
+  const l=state.plan&&Array.isArray(state.plan.lines)&&state.plan.lines.find(x=>x.name===cat);
+  if(l&&BUCKETS.indexOf(l.group)>=0)return l.group;
+  const c=state.settings.expenseCats.find(x=>x.name===cat);return c&&c.essential?'needs':'wants';
+}
+/* The bucket a transaction counts in, or null. bucketAmt gives the signed amount it adds to that bucket. */
+function bucketOf(t){
+  if(t.type==='expense'||t.type==='refund')return bucketOfCat(t.category);
+  if(t.type==='cc_payment')return 'debts';
+  if(t.type==='transfer'){
+    const f=accountById(t.fromAccount),to=accountById(t.toAccount);
+    const fs=!!(f&&f.type==='savings'),ts=!!(to&&to.type==='savings');
+    return fs!==ts?'savings':null;
+  }
+  return null;
+}
+function bucketAmt(t){
+  if(t.type==='refund')return -t.amount;
+  if(t.type==='transfer'){const f=accountById(t.fromAccount);return f&&f.type==='savings'?-t.amount:t.amount;}
+  return t.amount;
+}
+function monthBuckets(k){
+  const out={income:0,needs:0,wants:0,debts:0,savings:0,spent:0,left:0};
+  monthTxns(k).forEach(function(t){
+    if(t.type==='income'){out.income+=t.amount;return;}
+    const b=bucketOf(t);if(b)out[b]+=bucketAmt(t);
+  });
+  BUCKETS.forEach(function(b){out[b]=round2(out[b]);});
+  out.income=round2(out.income);
+  out.spent=round2(out.needs+out.wants+out.debts+out.savings);
+  out.left=round2(out.income-out.spent);
+  return out;
+}
+/* All money ever put into Savings (net of what was taken back), how much of it sits in goals, and the rest. */
+function savingsPool(){
+  let total=0;
+  state.transactions.forEach(function(t){if(bucketOf(t)==='savings')total+=bucketAmt(t);});
+  total=round2(total);
+  const inGoals=round2(state.goals.reduce(function(s,g){return s+(Number(g.saved)||0);},0));
+  return {total:total,inGoals:inGoals,free:Math.max(0,round2(total-inGoals))};
+}
+/* ---------------- Basic calculator (left-to-right, like a pocket calculator) ---------------- */
+function calcInit(){return{disp:'0',acc:null,op:null,fresh:true,err:false,last:false};}
+function calcNum(v){
+  if(!isFinite(v))return 'Error';
+  const r=Math.round(v*1e10)/1e10;
+  return String(Object.is(r,-0)?0:r);
+}
+function calcApply(a,op,b){
+  if(op==='+')return a+b;if(op==='−')return a-b;if(op==='×')return a*b;
+  if(op==='÷')return b===0?NaN:a/b;return b;
+}
+function calcPress(s0,k){
+  const s=Object.assign({},s0);
+  if(s.err&&k!=='C'){Object.assign(s,calcInit());if(!/^[0-9.]$/.test(k))return s;}
+  if(/^[0-9]$/.test(k)){
+    if(s.last){s.acc=null;s.op=null;s.last=false;s.fresh=true;}
+    if(s.fresh||s.disp==='0'){s.disp=k;s.fresh=false;}
+    else if(s.disp.replace(/[-.]/g,'').length<15)s.disp+=k;
+    return s;
+  }
+  if(k==='.'){
+    if(s.last){s.acc=null;s.op=null;s.last=false;s.fresh=true;}
+    if(s.fresh){s.disp='0.';s.fresh=false;}else if(s.disp.indexOf('.')<0)s.disp+='.';
+    return s;
+  }
+  if(k==='C')return calcInit();
+  if(k==='⌫'){if(s.fresh||s.last)return s;s.disp=s.disp.length>1&&s.disp!=='-0'?s.disp.slice(0,-1):'0';if(s.disp==='-')s.disp='0';return s;}
+  if(k==='±'){if(s.disp!=='0')s.disp=s.disp.charAt(0)==='-'?s.disp.slice(1):'-'+s.disp;return s;}
+  if(k==='%'){
+    const v=parseFloat(s.disp);
+    s.disp=calcNum((s.op==='+'||s.op==='−')&&s.acc!==null?s.acc*v/100:v/100);s.fresh=true;return s;
+  }
+  if(k==='+'||k==='−'||k==='×'||k==='÷'){
+    if(s.op&&!s.fresh&&!s.last){const r=calcApply(s.acc,s.op,parseFloat(s.disp));s.disp=calcNum(r);if(s.disp==='Error'){s.err=true;return s;}}
+    s.acc=parseFloat(s.disp);s.op=k;s.fresh=true;s.last=false;return s;
+  }
+  if(k==='='){
+    if(!s.op||s.last)return s;
+    const r=calcApply(s.acc,s.op,parseFloat(s.disp));s.disp=calcNum(r);
+    if(s.disp==='Error'){s.err=true;return s;}
+    s.acc=parseFloat(s.disp);s.op=null;s.last=true;s.fresh=true;return s;
+  }
+  return s;
+}
 /* Auto-removes any debt plan line whose remaining balance reaches 0 and restores its share to Needs consumption. */
 let lastFreedDebt={names:[],monthly:0};
 function prunePaidDebts(){
@@ -297,14 +392,18 @@ function normalizeState(s){
   const st=Object.assign(defaultSettings(),s.settings||{});
   st.expenseCats=(Array.isArray(st.expenseCats)&&st.expenseCats.length)?st.expenseCats.map(c=>typeof c==='string'?{name:c,essential:false}:{name:String(c.name),essential:!!c.essential}):defaultSettings().expenseCats;
   st.incomeCats=(Array.isArray(st.incomeCats)&&st.incomeCats.length)?st.incomeCats.map(String):defaultSettings().incomeCats;
+  ['Needs','Wants','Debts','Savings'].forEach(function(n){   // the four buckets always exist, so new entries have a category row in the sheet
+    if(!st.expenseCats.some(c=>c.name===n))st.expenseCats.push({name:n,essential:n!=='Wants'});});
   st.warnThreshold=clamp(toNum(st.warnThreshold)||80,1,100);
   st.dangerThreshold=clamp(toNum(st.dangerThreshold)||100,1,200);
   if(!['MMM d, yyyy','dd MMM yyyy','yyyy-MM-dd','MM/dd/yyyy'].includes(st.dateFormat))st.dateFormat='MMM d, yyyy';
   if(!['month','prev','ytd','custom'].includes(st.reportingPeriod))st.reportingPeriod='month';
   st.theme=String(st.theme||'').toLowerCase();if(!['light','dark','auto'].includes(st.theme))st.theme='light';
+  st.palette=String(st.palette||'').toLowerCase();if(!['mono','sage','ocean','clay','plum'].includes(st.palette))st.palette='mono';
   st.monthStartDay=clamp(Math.round(toNum(st.monthStartDay))||1,1,28);
   st.catIds=Object.assign({},(s.settings&&s.settings.catIds)||{});
   st.catIcons=Object.assign({},(s.settings&&s.settings.catIcons)||{});
+  st.goalLog={};const gl0=(s.settings&&s.settings.goalLog)||{};Object.keys(gl0).forEach(function(k){if(Array.isArray(gl0[k]))st.goalLog[k]=gl0[k].filter(e=>e&&e.d&&isFinite(e.a)).map(e=>({d:String(e.d),a:round2(e.a)}));});
   const out=blankState();out.settings=st;
   ensureCatIds(out);
   out.accounts=(s.accounts||[]).map(a=>({id:String(a.id||'')||uid('ACC'),name:String(a.name||'Account').trim(),type:normAccType(a.type),openingBalance:toNum(a.openingBalance),openingDate:normDate(a.openingDate)||TODAY(),notes:String(a.notes||''),archived:toBool(a.archived),apr:(a.apr==null||a.apr==='')?null:toNum(a.apr),minPayment:toNum(a.minPayment),dueDay:toNum(a.dueDay)?clamp(Math.round(toNum(a.dueDay)),1,31):null,plannedPayment:toNum(a.plannedPayment)}));
@@ -365,12 +464,14 @@ const SETTING_ROWS=[
   ['warnThreshold','Budget warning at (%)','A budget is flagged once this share of it is used.'],
   ['dangerThreshold','Budget limit at (%)','A budget counts as over once this share is used.'],
   ['theme','Color theme','Light, Dark or Auto (follows your phone or computer).'],
+  ['palette','Colors','Mono, Sage, Ocean, Clay or Plum.'],
   ['monthStartDay','Budget month starts on day','1 = calendar month. Set it to your payday (e.g. 15) so budgets run payday to payday.'],
   ['planIncome','Monthly income (plan)','Your take-home pay per month. Set up in the app under Budgets \u2192 Edit Plan.'],
   ['planSplit','Plan split (Needs / Wants / Savings %)','Three numbers that add up to 100, e.g. 50 / 30 / 20.'],
   ['payday','Payday','1st, 15th & 30th, Every 2 weeks, or a day of the month (e.g. 10).'],
   ['isDemo','Demo data','TRUE while the sample data is loaded.'],
   ['dismissed','Dismissed alerts','Alerts you closed in the app (kept by the app).'],
+  ['goalLog','Goal contributions','Money added to or taken from savings goals, by date (kept by the app).'],
   ['exceptions','Ignored in checks','Transactions excluded from unusual-spending checks (kept by the app).']];
 const normKey=v=>String(v==null?'':v).toLowerCase().replace(/[^a-z0-9]/g,'');
 /* Every category gets a stable ID (EXP-/INC-) so rows can link to it. */
@@ -386,9 +487,9 @@ function stateToRows(s){
   const cid=n=>(n&&ids[n])||'';
   const lbl=(m,v)=>m[v]||v||'';
   const sv={dateFormat:s.settings.dateFormat,reportingPeriod:s.settings.reportingPeriod,warnThreshold:String(s.settings.warnThreshold),
-    dangerThreshold:String(s.settings.dangerThreshold),theme:({light:'Light',dark:'Dark',auto:'Auto'})[s.settings.theme]||'Light',monthStartDay:String(s.settings.monthStartDay||1),
+    dangerThreshold:String(s.settings.dangerThreshold),theme:({light:'Light',dark:'Dark',auto:'Auto'})[s.settings.theme]||'Light',palette:((PALETTES.find(function(x){return x[0]===s.settings.palette;})||PALETTES[0])[1]),monthStartDay:String(s.settings.monthStartDay||1),
     planIncome:s.plan&&s.plan.income?String(s.plan.income):'',planSplit:s.plan?[s.plan.split.needs,s.plan.split.wants,s.plan.split.savings].join(' / '):'',
-    payday:s.plan?(s.plan.payday==='day'?String(s.plan.payDay):PAYDAY_LBL[s.plan.payday]):'',isDemo:s.isDemo?'TRUE':'FALSE',dismissed:(s.dismissed||[]).join('|'),exceptions:(s.exceptions||[]).join('|')};
+    payday:s.plan?(s.plan.payday==='day'?String(s.plan.payDay):PAYDAY_LBL[s.plan.payday]):'',isDemo:s.isDemo?'TRUE':'FALSE',dismissed:(s.dismissed||[]).join('|'),exceptions:(s.exceptions||[]).join('|'),goalLog:JSON.stringify((s.settings&&s.settings.goalLog)||{})};
   return{
     Transactions:s.transactions.map(t=>({id:t.id,date:t.date,type:lbl(SHEET_LBL.txn,t.type),description:t.description,amount:t.amount,
       category:t.category||'',categoryId:cid(t.category),fromAccount:accName(t.fromAccount),fromAccountId:t.fromAccount||'',
@@ -432,10 +533,12 @@ function rowsToState(d){
   const list=v=>str(v).split('|').map(x=>x.trim()).filter(Boolean);
   const settings={expenseCats:exp.map(c=>({name:str(c.name),essential:toBool(c.essential)})),incomeCats:inc.map(c=>str(c.name)),catIds:catIds};
   if(set.dateFormat)settings.dateFormat=str(set.dateFormat);
+  try{const gl=JSON.parse(str(set.goalLog)||'{}');settings.goalLog=(gl&&typeof gl==='object')?gl:{};}catch(e){settings.goalLog={};}
   if(set.reportingPeriod)settings.reportingPeriod=str(set.reportingPeriod);
   if(str(set.warnThreshold))settings.warnThreshold=toNum(set.warnThreshold);
   if(str(set.dangerThreshold))settings.dangerThreshold=toNum(set.dangerThreshold);
   if(str(set.theme))settings.theme=str(set.theme).toLowerCase();
+  if(str(set.palette))settings.palette=str(set.palette).toLowerCase();
   if(str(set.monthStartDay))settings.monthStartDay=toNum(set.monthStartDay);
   const spl=str(set.planSplit).split(/[\/,|]/).map(x=>toNum(x));
   const pd=str(set.payday).toLowerCase().replace(/\s/g,'');
@@ -659,22 +762,117 @@ function computeForecast(horizon,sc){
    Money in this budget month (received + pay still due), minus bills still
    due, minus monthly goal savings, minus what you've already spent,
    spread over the days left. Same idea as PocketGuard's "In My Pocket". */
+/* Goal contributions are logged by date in settings.goalLog = {goalId:[{d,a}]} and saved in the Settings tab. */
+function logGoalContrib(goalId,date,amount){
+  if(!state.settings.goalLog)state.settings.goalLog={};
+  const l=state.settings.goalLog[goalId]=state.settings.goalLog[goalId]||[];
+  l.push({d:String(date),a:round2(amount)});
+  if(l.length>400)l.splice(0,l.length-400);
+}
+function goalContribIn(start,end,goalId){
+  const log=(state.settings&&state.settings.goalLog)||{};let sum=0;
+  Object.keys(log).forEach(function(id){if(goalId&&id!==goalId)return;(log[id]||[]).forEach(function(e){if(e&&isFinite(e.a)&&e.d>=start&&e.d<=end)sum+=e.a;});});   // adds and deducts net out
+  return Math.max(0,round2(sum));
+}
+/* Safe To Spend: income this pay period − savings − debt, minus what Needs + Wants already spent, ÷ days to payday.
+   Never looks at cash on hand; before payday it says so. */
 function safeToSpend(){
-  const today=TODAY(),k=monthKey(today),start=monthStart(k),end=monthEnd(k);
-  const S=periodSummary(monthTxns(k));
-  let incomeDue=0,billsDue=0,nBills=0;
-  for(const r of state.recurring){
-    if(r.status!=='active'||!r.nextDue)continue;
-    for(const d of occBetween(r,start,end)){
-      if(d<r.nextDue||postedOn(r.id,d))continue;
-      if(r.type==='income')incomeDue+=r.amount;else{billsDue+=r.amount;nBills++;}
+  const P=payPeriod(),plan=hasPlan()?state.plan:null;
+  const EARLY=5,early=addDaysISO(P.start,-EARLY),prevEarly=addDaysISO(P.end,-EARLY);   // paid on Friday for a Sunday payday? still this period's pay
+  const inP=t=>t.date>=P.start&&t.date<=P.end;
+  const inPay=t=>t.date>=early&&t.date<=prevEarly;
+  const debtCats={};if(plan)plan.lines.filter(l=>l.group==='debts').forEach(l=>{debtCats[l.name]=true;});debtCats['Debt Payments']=true;
+  const liab={};state.accounts.forEach(a=>{if(LIABS.includes(a.type))liab[a.id]=true;});
+  let earned=0,spentNW=0,debtDone=0;
+  for(const t of state.transactions){
+    if(t.type==='income'){if(inPay(t))earned+=t.amount;continue;}
+    if(!inP(t))continue;
+    else if(t.type==='expense'||t.type==='cc_payment'){
+      const isDebt=plan?(!!debtCats[t.category]||(t.type==='cc_payment'&&!!liab[t.toAccount])):false;   // paying a card or loan is a debt payment, whatever it's labelled
+      if(isDebt)debtDone+=t.amount;else if(t.type==='expense')spentNW+=t.amount;   // interest is a cost, so it lands in spending
+    }else if(t.type==='refund'){if(!(plan&&debtCats[t.category]))spentNW-=t.amount;}
+  }
+  const savingsShare=plan?round2(state.goals.filter(g=>g.monthlyContribution>0&&!(g.target>0&&g.saved>=g.target)).reduce((a,g)=>a+g.monthlyContribution,0)*P.share):0;
+  const savingsDone=plan?goalContribIn(P.start,P.end):0;
+  const debtShare=plan?round2(plan.lines.filter(l=>l.group==='debts').reduce((a,l)=>a+debtMonthlyAmt(l,plan.income),0)*P.share):0;
+  debtDone=round2(debtDone);
+  const savingsLeft=Math.max(0,round2(savingsShare-savingsDone)),debtLeft=Math.max(0,round2(debtShare-debtDone));
+  earned=round2(earned);spentNW=round2(spentNW);
+  const allowance=round2(earned-savingsLeft-debtLeft),left=round2(allowance-spentNW),waiting=earned<=0;
+  return{period:P,earned:earned,savingsShare:savingsShare,savingsDone:savingsDone,savingsLeft:savingsLeft,debtShare:debtShare,debtDone:debtDone,debtLeft:debtLeft,
+    allowance:allowance,spentNW:spentNW,left:left,daysLeft:P.daysLeft,perDay:(!waiting&&left>0)?Math.floor(left/P.daysLeft):0,waiting:waiting,liquid:cashNow('liquid')};
+}
+
+/* Stable ids for the budgets a plan creates each month, so two phones never make two copies. */
+function slug(s){return String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,18);}
+function nameHash(s){let h=5381;s=String(s||'');for(let i=0;i<s.length;i++)h=((h<<5)+h+s.charCodeAt(i))|0;return (h>>>0).toString(36).slice(0,5);}
+function budgetId(k,cat){const sl=slug(cat);return 'BUD-'+k+'-'+(sl?sl+'-':'')+nameHash(cat);}   // readable, and two names never share an id
+
+/* ---------------- Pay periods ----------------
+   From one payday to the day before the next, from the plan's payday pattern.
+   share = the part of a monthly amount that belongs to this period. */
+function monthDays(y,m){return new Date(y,m,0).getDate();}   // m: 1..12
+function payPeriod(today){
+  today=today||TODAY();
+  const d=parseISO(today),y=d.getFullYear(),m=d.getMonth()+1,day=d.getDate();
+  const plan=state.plan||{},kind=String(plan.payday||'1');
+  const iso=(yy,mm,dd)=>{const t=yy*12+(mm-1),Y=Math.floor(t/12),M=t%12+1;return Y+'-'+String(M).padStart(2,'0')+'-'+String(Math.min(dd,monthDays(Y,M))).padStart(2,'0');};
+  let start,next,share=1;
+  if(kind==='15-30'){
+    share=0.5;
+    const second=Math.min(30,monthDays(y,m));
+    if(day<15){start=iso(y,m-1,30);next=iso(y,m,15);}
+    else if(day<second){start=iso(y,m,15);next=iso(y,m,second);}
+    else{start=iso(y,m,second);next=iso(y,m+1,15);}
+  }else if(kind==='biweekly'){
+    const pay=(state.recurring||[]).find(r=>r.type==='income'&&r.status==='active'&&r.startDate);
+    let anchor=pay?pay.startDate:monthStart(monthKey(today));
+    const diff=Math.round((parseISO(today)-parseISO(anchor))/86400000),back=((diff%14)+14)%14;
+    start=addDaysISO(today,-back);next=addDaysISO(start,14);
+    share=14/monthDays(y,m);
+  }else if(kind==='day'&&plan.payDay>1){
+    const pd=Math.min(plan.payDay,28);
+    if(day<pd){start=iso(y,m-1,pd);next=iso(y,m,pd);}else{start=iso(y,m,pd);next=iso(y,m+1,pd);}
+  }else{
+    start=iso(y,m,1);next=iso(y,m+1,1);
+  }
+  const end=addDaysISO(next,-1);
+  const daysLeft=Math.max(1,Math.round((parseISO(end)-parseISO(today))/86400000)+1);
+  return{start:start,end:end,next:next,share:share,daysLeft:daysLeft};
+}
+
+/* ---------------- Cash flow: the money you have ----------------
+   One chain per period: start → + earned → − spent → = now. A "view" says which
+   accounts count: liquid (cash, bank, e-wallets), savings, or both. Liabilities never do. */
+const MONEY_VIEWS={liquid:['cash','bank','ewallet'],savings:['savings'],both:['cash','bank','ewallet','savings']};
+const MONEY_VIEW_KEY='badyet_money_view';
+function moneyView(){let v='liquid';try{v=localStorage.getItem(MONEY_VIEW_KEY)||'liquid';}catch(e){}return MONEY_VIEWS[v]?v:'liquid';}
+function setMoneyView(v){if(!MONEY_VIEWS[v])v='liquid';try{localStorage.setItem(MONEY_VIEW_KEY,v);}catch(e){}return v;}
+function viewAccounts(view){const types=MONEY_VIEWS[view]||MONEY_VIEWS.liquid;return state.accounts.filter(a=>!a.archived&&types.includes(a.type));}
+function cashNow(view){const t=TODAY();return round2(viewAccounts(view).reduce((s,a)=>s+accountBalance(a.id,t),0));}   // money you have today; pre-logged future entries wait their turn
+function cashFlow(view,k){
+  view=MONEY_VIEWS[view]?view:'liquid';k=k||monthKey(TODAY());
+  const accs=viewAccounts(view),inView={};accs.forEach(a=>{inView[a.id]=true;});
+  const from=monthStart(k),to=monthEnd(k),dayBefore=addDaysISO(from,-1);
+  const live=monthKey(TODAY())===k,cut=live?TODAY():to;
+  let start=0;
+  for(const a of accs){
+    start+=accountBalance(a.id,dayBefore);
+    if(a.openingDate&&a.openingDate>dayBefore&&a.openingDate<=cut)start+=a.openingBalance||0;   // an account you added this period
+  }
+  let earned=0,spent=0;const items={earned:[],spent:[]};
+  for(const t of state.transactions){
+    if(t.date<from||t.date>cut)continue;
+    const fi=!!inView[t.fromAccount],ti=!!inView[t.toAccount];
+    if(t.type==='income'||t.type==='refund'){if(ti){earned+=t.amount;items.earned.push(t);}}
+    else if(t.type==='expense'){if(fi){spent+=t.amount;items.spent.push(t);}}
+    else if(t.type==='transfer'||t.type==='cc_payment'){
+      if(fi&&!ti){spent+=t.amount;items.spent.push(t);}
+      else if(ti&&!fi){earned+=t.amount;items.earned.push(t);}
     }
   }
-  const goals=state.goals.filter(g=>g.monthlyContribution>0&&!(g.target>0&&g.saved>=g.target)).reduce((s,g)=>s+(g.monthlyContribution||0),0);
-  const left=round2(S.income+incomeDue-billsDue-goals-S.netExpense);
-  const days=Math.max(1,daysBetween(today,end)+1);
-  return{income:round2(S.income),incomeDue:round2(incomeDue),billsDue:round2(billsDue),nBills:nBills,goals:round2(goals),
-    spent:S.netExpense,left:left,days:days,perDay:left>0?Math.floor(left/days):0,end:end};
+  start=round2(start);earned=round2(earned);spent=round2(spent);
+  return{view:view,k:k,start:start,earned:earned,spent:spent,now:round2(start+earned-spent),items:items};
 }
 
 /* ---------------- Category memory ----------------

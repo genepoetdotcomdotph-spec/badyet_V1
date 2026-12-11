@@ -279,10 +279,8 @@ function openGoalModal(g){
   openModal({title:isNew?'New savings goal':'Edit goal',body:
   '<form id="fGoal" novalidate><div class="form-err" id="fGoalErr"></div>'+
   '<div class="field"><label>Goal name</label><input class="inp" id="gName" value="'+esc(g.name)+'" placeholder="e.g. Emergency fund"></div>'+
-  '<div class="fgrid"><div class="field"><label>Target amount (\u20b1)</label><input type="number" class="inp" id="gTarget" min="0" step="0.01" value="'+esc(g.target||'')+'"></div>'+
-  '<div class="field"><label>Already saved (\u20b1)</label><input type="number" class="inp" id="gSaved" min="0" step="0.01" value="'+esc(g.saved||'')+'"></div></div>'+
-  '<div class="fgrid"><div class="field"><label>Target date</label><input type="date" class="inp" id="gDate" value="'+esc(g.targetDate||'')+'"></div>'+
-  '<div class="field"><label>Planned monthly amount (\u20b1)</label><input type="number" class="inp" id="gContr" min="0" step="0.01" value="'+esc(g.monthlyContribution||'')+'"></div></div>'+
+  '<div class="fgrid"><div class="field"><label>Target amount (\u20b1)</label><input type="number" class="inp" id="gTarget" min="0" step="0.01" inputmode="decimal" value="'+esc(g.target||'')+'"></div>'+
+  '<div class="field"><label>Target date (optional)</label><input type="date" class="inp" id="gDate" value="'+esc(g.targetDate||'')+'"></div></div>'+
   '</form>',
   foot:'<button class="btn" data-act="modal-close">Cancel</button><button class="btn btn-primary" id="gSave">Save goal</button>',
   onMount:function(){
@@ -295,7 +293,7 @@ function openGoalModal(g){
       const errEl=$('#fGoalErr');
       if(errs.length){errEl.innerHTML=errs.map(esc).join('<br>');errEl.classList.add('show');return;}
       mutate(function(){
-        const obj={id:g.id||uid('GOL'),name:name,target:target,saved:round2(parseFloat($('#gSaved').value)||0),targetDate:$('#gDate').value||null,monthlyContribution:round2(parseFloat($('#gContr').value)||0)};
+        const obj={id:g.id||uid('GOL'),name:name,target:target,saved:round2(Number(g.saved)||0),targetDate:$('#gDate').value||null,monthlyContribution:round2(Number(g.monthlyContribution)||0)};
         if(isNew)state.goals.push(obj);
         else{const i=state.goals.findIndex(function(x){return x.id===obj.id;});if(i>=0)state.goals[i]=obj;}
       });
@@ -303,41 +301,82 @@ function openGoalModal(g){
     });
   }});
 }
-function openContribModal(gid){
-  const g0=state.goals.find(function(x){return x.id===gid;});if(!g0)return;
-  const savers=state.accounts.filter(function(a){return !a.archived&&a.type==='savings';});
-  const firstBank=state.accounts.find(function(a){return !a.archived&&a.type==='bank';});
-  const assetL=state.accounts.filter(function(a){return !a.archived&&ASSETS.includes(a.type);});
-  openModal({title:'Add money to \u201c'+esc(g0.name)+'\u201d',body:
-  '<form id="fCon" novalidate><div class="form-err" id="fConErr"></div>'+
-  '<div class="field"><label>Amount (\u20b1) \u2014 use a minus sign to take money out</label><input type="number" class="inp" id="cAmt" step="0.01" placeholder="0.00" value="'+(g0.monthlyContribution||'')+'"></div>'+
-  (assetL.length>1?'<label class="check" style="margin-bottom:12px"><input type="checkbox" id="cAlso"> Also record a real transfer between my accounts</label>'+
-  '<div class="fgrid" id="cAccs" style="display:none">'+
-  '<div class="field"><label>From</label><select class="inp" id="cFrom">'+accOptions(assetL,(firstBank&&firstBank.id))+'</select></div>'+
-  '<div class="field"><label>To (savings)</label><select class="inp" id="cTo">'+accOptions(assetL,(savers[0]&&savers[0].id))+'</select></div></div>':'')+
-  '</form>',
-  foot:'<button class="btn" data-act="modal-close">Cancel</button><button class="btn btn-primary" id="cSave">Save</button>',
-  onMount:function(){
-    if($('#cAlso'))$('#cAlso').addEventListener('change',function(){$('#cAccs').style.display=$('#cAlso').checked?'':'none';});
-    $('#fCon').addEventListener('submit',function(e){e.preventDefault();$('#cSave').click();});
-    $('#cSave').addEventListener('click',function(){
-      const g=state.goals.find(function(x){return x.id===gid;});
-      const amt=round2(parseFloat($('#cAmt').value));
-      const errEl=$('#fConErr');
-      if(!g){closeModal();return;}
-      if(!isFinite(amt)||amt===0){errEl.textContent='Enter an amount (not zero).';errEl.classList.add('show');return;}
-      if(amt<0&&g.saved+amt<0){errEl.textContent='You can\u2019t take out more than is saved in this goal.';errEl.classList.add('show');return;}
-      const also=$('#cAlso')&&$('#cAlso').checked;
-      if(also&&$('#cFrom').value===$('#cTo').value){errEl.textContent='Pick two different accounts for the transfer.';errEl.classList.add('show');return;}
-      errEl.classList.remove('show');
-      mutate(function(){
-        g.saved=round2(g.saved+amt);
-        if(also){
-          const pos=amt>0;
-          state.transactions.push({id:uid('TXN'),date:TODAY(),type:'transfer',description:(pos?'Savings contribution \u2014 ':'Savings withdrawal \u2014 ')+g.name,amount:Math.abs(amt),category:'',fromAccount:pos?$('#cFrom').value:$('#cTo').value,toAccount:pos?$('#cTo').value:$('#cFrom').value,method:'Bank Transfer',notes:'',tags:[],recurringId:null,refundOf:null});
-        }
+/* Tapping a savings tank: a short list of what you can do. */
+function openFreeSheet(){
+  const sp=savingsPool();
+  openModal({title:'Not in a goal \u00b7 '+money(sp.free),body:'<div class="sheet-acts">'+
+    '<button class="btn btn-primary" data-act="sav-divide"'+(state.goals.length&&sp.free>0?'':' disabled')+'>Divide into goals</button>'+
+    '<button class="btn" data-act="qa-open" data-t="expense" data-c="Savings">'+I('plus',15)+' Save more</button>'+
+    '<button class="btn" data-act="sav-withdraw"'+(sp.free>0?'':' disabled')+'>Use savings</button></div>'});
+}
+function openGoalSheet(gid){
+  const g=state.goals.find(function(x){return x.id===gid;});if(!g)return;
+  openModal({title:esc(g.name)+' \u00b7 '+money(g.saved),body:'<div class="sheet-acts">'+
+    '<button class="btn btn-primary" data-act="goal-putin" data-id="'+esc(g.id)+'"'+(savingsPool().free>0?'':' disabled')+'>Put money in</button>'+
+    '<button class="btn" data-act="goal-takeout" data-id="'+esc(g.id)+'"'+(g.saved>0?'':' disabled')+'>Take out</button>'+
+    '<button class="btn" data-act="goal-edit" data-id="'+esc(g.id)+'">'+I('edit',14)+' Edit</button>'+
+    '<button class="btn" data-act="goal-del" data-id="'+esc(g.id)+'">'+I('trash',14)+' Delete</button></div>'});
+}
+/* Divide the free savings into goals, all at once. */
+function openSplitModal(){
+  const sp=savingsPool();
+  openModal({title:'Divide into goals',body:
+    '<p style="font-size:13.5px;margin:0 0 12px">You have <b>'+money(sp.free)+'</b> not in a goal. Type how much goes to each.</p>'+
+    state.goals.map(function(g){return '<div class="field"><label>'+esc(g.name)+' <span style="color:var(--muted);font-weight:500">\u00b7 '+money(g.saved)+' now</span></label>'+
+      '<input type="number" class="inp" inputmode="decimal" min="0" step="0.01" placeholder="0" data-split="'+esc(g.id)+'"></div>';}).join('')+
+    '<div class="kv" style="margin-top:6px"><span class="k">Stays free</span><span class="v" id="splitLeft">'+money(sp.free)+'</span></div>',
+    foot:'<button class="btn" data-act="modal-close">Cancel</button><button class="btn btn-primary" id="splitSave">Save</button>',
+    onMount:function(){
+      const inputs=[].slice.call(document.querySelectorAll('[data-split]'));
+      const sum=function(){return round2(inputs.reduce(function(s,i){return s+(parseFloat(i.value)||0);},0));};
+      const upd=function(){const left=round2(sp.free-sum());const el=$('#splitLeft');
+        el.textContent=left<0?'Too much by '+money(-left):money(left);el.style.color=left<0?'var(--red)':'';
+        $('#splitSave').disabled=left<0||sum()<=0;};
+      inputs.forEach(function(i){i.addEventListener('input',upd);});upd();
+      $('#splitSave').addEventListener('click',function(){
+        if(round2(sp.free-sum())<0||sum()<=0)return;
+        const add={};inputs.forEach(function(i){const v=round2(parseFloat(i.value)||0);if(v>0)add[i.dataset.split]=v;});
+        mutate(function(){state.goals.forEach(function(g){if(add[g.id])g.saved=round2(g.saved+add[g.id]);});});
+        closeModal();toast('Divided '+money(sum())+' into your goals.','ok');
       });
-      closeModal();toast((amt>0?'Added ':'Withdrew ')+money(Math.abs(amt))+' for \u201c'+g.name+'\u201d.','ok');
+    }});
+}
+/* Take money out of a goal (back to free savings), or use free savings (back to what's Left on Home). */
+function openContribModal(gid,mode){
+  const g0=gid&&state.goals.find(function(x){return x.id===gid;});
+  const useSav=mode==='withdraw',putIn=mode==='putin';
+  if(!useSav&&!g0)return;
+  const max=useSav||putIn?savingsPool().free:g0.saved;
+  openModal({title:useSav?'Use savings':putIn?'Put money in \u201c'+esc(g0.name)+'\u201d':'Take out of \u201c'+esc(g0.name)+'\u201d',body:
+  '<form id="fCon" novalidate><div class="form-err" id="fConErr"></div>'+
+  '<div class="field"><label>Amount (\u20b1)</label><input type="number" class="inp" id="cAmt" step="0.01" min="0" inputmode="decimal" placeholder="Up to '+money(max)+'"></div>'+
+  '</form>',
+  foot:'<button class="btn" data-act="modal-close">Cancel</button><button class="btn btn-primary" id="cSave">'+(useSav?'Use':putIn?'Put in':'Take out')+'</button>',
+  onMount:function(){
+    $('#fCon').addEventListener('submit',function(e){e.preventDefault();$('#cSave').click();});
+    $('#cAmt').focus();
+    const errEl=$('#fConErr'),inp=$('#cAmt'),fld=inp.closest('.field');
+    const overMsg='You can '+(putIn?'put in':useSav?'use':'take out')+' up to '+money(max)+'.';
+    function bad(msg){errEl.textContent=msg;errEl.classList.add('show');inp.classList.add('inp-bad');
+      fld.classList.remove('shake');void fld.offsetWidth;fld.classList.add('shake');
+      try{if(navigator.vibrate)navigator.vibrate(40);}catch(e){}}
+    function good(){errEl.classList.remove('show');inp.classList.remove('inp-bad');}
+    /* Check while typing: a digit that makes it too big shows the red warning and shakes the box. */
+    inp.addEventListener('input',function(){
+      const v=parseFloat(inp.value);
+      if(inp.value!==''&&(!isFinite(v)||v<0))bad('Enter a valid amount.');
+      else if(isFinite(v)&&v>max+0.005)bad(overMsg);else good();
+    });
+    $('#cSave').addEventListener('click',function(){
+      const amt=round2(parseFloat(inp.value));
+      if(!isFinite(amt)||amt<=0){bad('Enter an amount above zero.');return;}
+      if(amt>max+0.005){bad(overMsg);return;}
+      mutate(function(){
+        if(useSav){const acc=walletId();
+          state.transactions.push({id:uid('TXN'),date:TODAY(),type:'refund',description:'Used from savings',amount:amt,category:'Savings',fromAccount:null,toAccount:acc,method:'',notes:'',tags:[],recurringId:null,refundOf:null});}
+        else{const g=state.goals.find(function(x){return x.id===gid;});if(g)g.saved=Math.max(0,round2(g.saved+(putIn?amt:-amt)));}
+      });
+      closeModal();toast(useSav?'Moved '+money(amt)+' back to Left.':putIn?'Put '+money(amt)+' in \u201c'+g0.name+'\u201d.':'Took '+money(amt)+' out of \u201c'+g0.name+'\u201d.','ok');
     });
   }});
 }
@@ -508,7 +547,13 @@ function seedDemo(){
   const A={bpi:uid('ACC'),cash:uid('ACC'),gcash:uid('ACC'),save:uid('ACC'),cc:uid('ACC'),loan:uid('ACC')};
   const open0=addDaysISO(monthStart(startKey),-5);
   const dayISO=function(kk,d){return kk+'-'+String(clamp(d,1,dim(kk))).padStart(2,'0');};
-  state={version:2,settings:defaultSettings(),transactions:[],budgets:[],recurring:[],goals:[],exceptions:[],dismissed:[],isDemo:true,
+  const demoSettings=defaultSettings();
+  demoSettings.expenseCats=[{name:'Needs',essential:true},{name:'Wants',essential:false},{name:'Debt Payments',essential:true},
+    {name:'Food & Dining',essential:false},{name:'Groceries',essential:true},{name:'Housing & Rent',essential:true},{name:'Utilities',essential:true},
+    {name:'Transportation',essential:true},{name:'Healthcare',essential:true},{name:'Subscriptions',essential:false},{name:'Shopping',essential:false},
+    {name:'Entertainment',essential:false},{name:'Debt Interest',essential:true},{name:'Personal Care',essential:false},{name:'Education',essential:true},
+    {name:'Reconciliation',essential:true},{name:'Other',essential:false}];   // the sample data uses the full list
+  state={version:2,settings:demoSettings,transactions:[],budgets:[],recurring:[],goals:[],exceptions:[],dismissed:[],isDemo:true,
     accounts:[
       {id:A.bpi,name:'BPI Payroll',type:'bank',openingBalance:25000,openingDate:open0,notes:'Main salary account',archived:false,apr:null,minPayment:0,dueDay:null,plannedPayment:0},
       {id:A.cash,name:'Cash Wallet',type:'cash',openingBalance:2500,openingDate:open0,notes:'',archived:false,apr:null,minPayment:0,dueDay:null,plannedPayment:0},
@@ -803,9 +848,15 @@ function applyRemote(data,forceRender){
   Sync.remoteSig=sig;
   const before=JSON.stringify(stateToRows(state));
   const oldPlan=state&&state.plan&&state.plan.income>0&&state.plan.lines.length?state.plan:null;
+  const autoMonth=monthKey(TODAY());   // the period holding today, by the settings we had
   state=rowsToState(data);
+  /* The sheet may bring a different month-start day: if Home was on "today", keep it on today's period. */
+  let monthMoved=false;
+  if(ui.month===autoMonth&&monthKey(TODAY())!==autoMonth){ui.month=monthKey(TODAY());monthMoved=true;
+    const mp=$('#monthPick');if(mp)mp.value=ui.month;}
   Sync.snap=snapshotOf(stateToRows(state));saveSnap();
   let planFix=typeof ensurePlanBudgets==='function'&&ensurePlanBudgets();
+  if(typeof repairDuplicateBudgets==='function'&&repairDuplicateBudgets())planFix=true;   // the deletes must reach the sheet
   /* Plan edited in the sheet: this month's budgets follow it, like saving My Plan in the app. */
   if(oldPlan&&hasPlan()&&JSON.stringify(oldPlan)!==JSON.stringify(state.plan)){
     const now=state.plan.lines.filter(l=>l.group!=='savings').map(l=>l.name);
@@ -814,10 +865,9 @@ function applyRemote(data,forceRender){
   if(planFix){saveLocal();setTimeout(schedulePush,0);}
   saveLocal();
   const changed=JSON.stringify(stateToRows(state))!==before;
-  if(changed||forceRender){
+  if(changed||forceRender||monthMoved){
     safeRender();
-    if(changed&&!forceRender){const ch=$('#syncChip');if(ch){ch.classList.remove('flash');void ch.offsetWidth;ch.classList.add('flash');}
-      toast('Updated from your Google Sheet.');}
+    if(changed&&!forceRender){const ch=$('#syncChip');if(ch){ch.classList.remove('flash');void ch.offsetWidth;ch.classList.add('flash');}}
   }
   return changed;
 }
@@ -891,14 +941,14 @@ async function initSheet(mode){
     Sync.busy=false;Sync.pending=false;Sync.snap=null;
     applyRemote(res.data,true);setSyncStatus('ok');
     toast(mode==='plan'?'Your plan is set up and saved to your Google Sheet.':mode==='demo'?'Demo data saved to your Google Sheet. Open it to see the tabs!':mode==='empty'?'Your sheet is set up and empty \u2014 start by adding an account.':'Your app data is now in the Google Sheet.','ok');
-    if(mode==='empty')nav('accounts');
+    if(mode==='empty')nav('dashboard');
   }catch(e){Sync.busy=false;setSyncStatus('error',e.message);toast('Couldn\u2019t write to the sheet: '+e.message,'err');}
 }
 function openInitChoice(){
-  openModal({title:I('check',18)+' Connected! Your sheet is empty',body:
-  '<p style="font-size:13.5px;margin-bottom:14px">The script created the tabs (Accounts, Transactions, Budgets, Bills, Goals, Categories, Settings). What should go in them?</p>'+
-  '<button class="choice" data-act="sheet-init" data-mode="demo"><span class="ci">'+I('sparkle',18)+'</span><span><b>Load demo data (recommended to explore)</b><span>Six months of sample Filipino budget data, so every chart and button has something to show. You can erase it later in Settings.</span></span></button>'+
-  '<button class="choice" data-act="sheet-init" data-mode="empty"><span class="ci">'+I('inbox',18)+'</span><span><b>Start empty</b><span>A clean slate for your real accounts and transactions.</span></span></button>'+
+  openModal({title:I('check',18)+' Welcome to Badyet',body:
+  '<p style="font-size:13.5px;margin-bottom:14px">Add your income, then each expense as Needs, Wants, Debts or Savings. Home shows what\u2019s left.</p>'+
+  '<button class="choice" data-act="sheet-init" data-mode="demo"><span class="ci">'+I('sparkle',18)+'</span><span><b>Try with sample data</b><span>Six months of sample Filipino budget data, so every chart and button has something to show. You can erase it later in Settings.</span></span></button>'+
+  '<button class="choice" data-act="sheet-init" data-mode="empty"><span class="ci">'+I('inbox',18)+'</span><span><b>Start fresh</b><span>Begin tracking your own money now.</span></span></button>'+
   (state.transactions.length?'<button class="choice" data-act="sheet-init" data-mode="current"><span class="ci">'+I('ul',18)+'</span><span><b>Upload what\u2019s in this app now</b><span>'+state.transactions.length+' transactions and '+state.accounts.length+' accounts currently in this browser.</span></span></button>':''),
   foot:''});
 }
@@ -949,7 +999,7 @@ async function connectWith(raw,err,btn,onFail){
     keep();
     const d=res.data||{};
     const empty=!(d.Accounts||[]).length&&!(d.Transactions||[]).length;
-    if(empty){setSyncStatus('ok');closeModal();openSetup({fresh:true});}
+    if(empty){setSyncStatus('ok');closeModal();openInitChoice();}
     else{applyRemote(d,true);setSyncStatus('ok');closeModal();render();toast('Connected! Loaded '+state.transactions.length+' transactions from your sheet.','ok');}
   }catch(e){
     if(e.locked){keep();updateSyncChip();return;}   // PIN screen is showing; unlocking loads the data
@@ -979,9 +1029,20 @@ function disconnectSheet(){
   setSyncStatus('off');render();
   toast('Disconnected. The app keeps a local copy; your sheet is untouched.');
 }
+/* Settings: one plain "Cloud backup" card instead of the Google Sheet details. */
+function backupPanelHTML(){
+  const on=Sync.hosted||!!Sync.url;
+  return '<div class="panel" style="margin-top:12px"><div class="panel-head"><h3>'+I('cloud',16)+' Cloud backup</h3><span class="badge '+(on?'b-ok':'b-mut')+'">'+(on?'On':'Off')+'</span></div><div class="panel-body">'+
+    (on?'<p style="font-size:14px;margin:0 0 10px">Everything you add is backed up to your Google account automatically.</p>'+
+        '<div class="kv"><span class="k">Last backup</span><span class="v">'+(Sync.lastOk?agoTxt(Sync.lastOk):'\u2014')+'</span></div>'+
+        '<div class="split-btns" style="margin-top:10px"><button class="btn" data-act="sync-now">'+I('refresh',15)+' Back up now</button></div>'
+       :'<p style="font-size:14px;margin:0 0 10px">Your data is only on this phone. Turn on cloud backup so you don\u2019t lose it if you change phones.</p>'+
+        '<div class="split-btns"><button class="btn btn-primary" data-act="sync-setup">Turn on cloud backup</button></div>')+
+  '</div></div>';
+}
 function syncPanelHTML(){
   if(Sync.hosted){
-    return '<div class="panel" style="margin-bottom:16px"><div class="panel-head"><h3>'+I('sheet',16)+' Google Sheet storage</h3><span class="badge b-ok">connected</span></div><div class="panel-body">'+
+    return '<div class="panel" style="margin-bottom:12px"><div class="panel-head"><h3>'+I('sheet',16)+' Google Sheet storage</h3><span class="badge b-ok">connected</span></div><div class="panel-body">'+
     '<div class="note teal" style="margin-bottom:12px">'+I('check',15)+' This app is published straight from your Google Sheet, so it reads and writes your sheet directly \u2014 no link to paste and nothing to connect. Changes you make in the sheet appear here within about 15 seconds.</div>'+
     '<div class="grid g-2" style="margin-bottom:6px"><div>'+
     '<div class="kv"><span class="k">Last synced</span><span class="v">'+(Sync.lastOk?agoTxt(Sync.lastOk):'\u2014')+'</span></div>'+
@@ -997,12 +1058,12 @@ function syncPanelHTML(){
     '<button class="btn" data-act="sync-overwrite">'+I('ul',15)+' Re-upload app data to sheet</button></div>'+
     '</div></div>';
   }
-  if(!Sync.url)return '<div class="panel" style="margin-bottom:16px"><div class="panel-head"><h3>'+I('sheet',16)+' Google Sheet storage</h3><span class="badge b-mut">not connected</span></div><div class="panel-body">'+
+  if(!Sync.url)return '<div class="panel" style="margin-bottom:12px"><div class="panel-head"><h3>'+I('sheet',16)+' Google Sheet storage</h3><span class="badge b-mut">not connected</span></div><div class="panel-body">'+
     '<p style="font-size:13.5px;margin-bottom:12px">Save all your data in your Google Sheet and edit it from anywhere. Changes flow both ways automatically.</p>'+
     '<button class="btn btn-teal" data-act="sync-setup">'+I('link',15)+' Connect Google Sheet</button></div></div>';
   const st=Sync.status;
   const badge=st==='error'?'<span class="badge b-over">problem</span>':(Sync.pending||Sync.busy)?'<span class="badge b-watch">saving\u2026</span>':'<span class="badge b-ok">connected</span>';
-  return '<div class="panel" style="margin-bottom:16px"><div class="panel-head"><h3>'+I('sheet',16)+' Google Sheet storage</h3>'+badge+'</div><div class="panel-body">'+
+  return '<div class="panel" style="margin-bottom:12px"><div class="panel-head"><h3>'+I('sheet',16)+' Google Sheet storage</h3>'+badge+'</div><div class="panel-body">'+
   (st==='error'?'<div class="alert-inline">'+I('alert',16)+'<span><b>Last sync failed:</b> '+esc(Sync.err)+'</span></div>':'')+
   '<div class="grid g-2" style="margin-bottom:6px"><div>'+
   '<div class="kv"><span class="k">Last synced</span><span class="v">'+(Sync.lastOk?agoTxt(Sync.lastOk):'\u2014')+'</span></div>'+
@@ -1036,6 +1097,13 @@ function applyTheme(){
   if(document.body){document.body.setAttribute('data-theme',want);document.body.style.colorScheme=want;}
   const m=document.getElementById('metaTheme');if(m)m.setAttribute('content',dark?'#000000':'#ffffff');
   try{localStorage.setItem('badyet_theme',want);}catch(e){}
+  applyPalette();
+}
+function applyPalette(){
+  const p=(state&&state.settings&&state.settings.palette)||'mono';
+  const ok=PALETTES.some(function(x){return x[0]===p;})?p:'mono';
+  document.documentElement.setAttribute('data-palette',ok);
+  try{localStorage.setItem('badyet_palette',ok);}catch(e){}
 }
 if(darkQuery){const onChange=function(){if(state&&state.settings.theme==='auto')applyTheme();};
   if(darkQuery.addEventListener)darkQuery.addEventListener('change',onChange);else if(darkQuery.addListener)darkQuery.addListener(onChange);}
@@ -1044,7 +1112,19 @@ if(darkQuery){const onChange=function(){if(state&&state.settings.theme==='auto')
 let qa=null;
 function qaAccounts(type){return state.accounts.filter(function(a){return !a.archived&&(type==='income'?ASSETS.includes(a.type):(ASSETS.includes(a.type)||a.type==='credit'));});}
 function qaCats(type){
-  const cats=type==='income'?state.settings.incomeCats.slice():state.settings.expenseCats.map(function(c){return c.name;}).filter(function(n){return n!=='Reconciliation';});
+  const SYSTEM=['Reconciliation','Debt Interest'];
+  let cats;
+  if(type==='income')cats=state.settings.incomeCats.slice();
+  else{
+    const all=state.settings.expenseCats.map(function(c){return c.name;}).filter(function(n){return SYSTEM.indexOf(n)<0;});
+    if(hasPlan()){
+      const yearStart=String(parseISO(TODAY()).getFullYear())+'-01-01',used={};
+      for(const t of state.transactions)if(t.type==='expense'&&t.date>=yearStart)used[t.category]=1;
+      const want={};state.plan.lines.filter(function(l){return l.group!=='savings';}).forEach(function(l){want[l.name]=1;});want['Other']=1;
+      cats=all.filter(function(n){return want[n]||used[n];});
+      Object.keys(want).forEach(function(n){if(cats.indexOf(n)<0&&state.settings.expenseCats.some(function(c){return c.name===n;}))cats.push(n);});
+    }else cats=all;
+  }
   const cnt={},from=addDaysISO(TODAY(),-60);
   for(const t of state.transactions)if(t.type===type&&t.date>=from)cnt[t.category]=(cnt[t.category]||0)+1;
   return cats.sort(function(a,b){return (cnt[b]||0)-(cnt[a]||0);});
@@ -1055,10 +1135,24 @@ function qaDefaultAcc(type){
   const a=list.find(function(x){return x.id===id;})||list.find(function(x){return x.type==='bank'||x.type==='ewallet';})||list[0];
   return a?a.id:'';
 }
-function openQuickAdd(){
-  if(!state.accounts.filter(function(a){return !a.archived;}).length){openTxnModal(null);return;}
-  qa={type:'expense',date:TODAY(),amt:'',cat:qaCats('expense')[0],acc:qaDefaultAcc('expense'),note:'',catPicked:false,accPicked:false};
-  openModal({title:'Add',body:'<div class="qa" id="qaRoot"></div>',noFocus:true});
+/* The account new entries go to: the first cash, bank or e-wallet account, or a "Wallet" made the first time.
+   Accounts are no longer shown; they only keep old data and the sheet consistent. */
+function walletId(){
+  const a=state.accounts.find(function(x){return !x.archived&&MONEY_VIEWS.liquid.includes(x.type);});
+  if(a)return a.id;
+  const w={id:uid('ACC'),name:'Wallet',type:'cash',openingBalance:0,openingDate:TODAY(),apr:null,minPayment:0,dueDay:null,plannedPayment:0,archived:false,notes:''};
+  state.accounts.push(w);return w.id;
+}
+function qaChoices(type){return type==='income'?state.settings.incomeCats.slice():BUCKETS.map(function(b){return BUCKET_CAT[b];});}
+/* Opens the Add sheet; with a transaction, opens it for editing (amount, date, kind, bucket, note). */
+function openQuickAdd(t,pref){
+  if(t&&t.type!=='income'&&t.type!=='expense'){openTxnModal(t);return;}
+  const type=t?t.type:((pref&&pref.type)||'expense');
+  let cat=t?t.category:((pref&&pref.cat&&qaChoices(type).indexOf(pref.cat)>=0)?pref.cat:qaChoices(type)[0]);
+  if(t&&type==='expense'){const b=bucketOf(t);cat=b?BUCKET_CAT[b]:'Wants';}
+  qa={type:type,date:t?t.date:TODAY(),amt:t?String(t.amount):'',cat:cat,
+    note:t&&t.description!==t.category?t.description:'',catPicked:!!(t||(pref&&pref.cat)),editId:t?t.id:null};
+  openModal({title:t?'Edit':'Add',body:'<div class="qa" id="qaRoot"></div>',noFocus:true});
   qaDraw();
 }
 function qaAmtText(){
@@ -1069,25 +1163,21 @@ function qaAmtText(){
 function qaDraw(){
   const root=$('#qaRoot');if(!root||!qa)return;
   const days=[];for(let i=-4;i<=0;i++)days.push(addDaysISO(TODAY(),i));
+  if(days.indexOf(qa.date)<0)days.unshift(qa.date);
   root.innerHTML=
-    '<div class="qa-tanks" role="group" aria-label="Quick Tanks">'+
-      [['needs','Needs','Spend'],['wants','Wants','Spend'],['debts','Debts','Subtract'],['savings','Savings','Add / −']].map(function(tk){
-        return '<button type="button" class="qa-tank-btn" data-act="tank-open" data-tank="'+tk[0]+'"><span>'+tk[1]+'</span><small>'+tk[2]+'</small></button>';
-      }).join('')+
-    '</div>'+
     '<div class="seg" role="tablist">'+['expense','income'].map(function(t){return '<button data-act="qa-type" data-t="'+t+'"'+(qa.type===t?' class="on"':'')+'>'+t+'</button>';}).join('')+'</div>'+
     '<div class="qa-days">'+days.map(function(x){const dt=parseISO(x);
       return '<button class="qa-day'+(qa.date===x?' on':'')+'" data-act="qa-day" data-d="'+x+'"><b>'+dt.getDate()+'</b><small>'+(relDays(x)===0?'Today':WD[dt.getDay()])+'</small></button>';}).join('')+'</div>'+
     '<div class="qa-amt"><span class="v'+(qa.amt?'':' zero')+'" id="qaAmt">'+qaAmtText()+'</span>'+
       '<button class="icon-btn" id="qaDel" data-act="qa-key" data-k="del" aria-label="Delete last digit" style="visibility:'+(qa.amt?'visible':'hidden')+'">'+I('chevL',20)+'</button></div>'+
-    '<div class="qa-cats">'+qaCats(qa.type).map(function(c){return '<button class="qa-cat'+(qa.cat===c?' on':'')+'" data-act="qa-cat" data-c="'+esc(c)+'"><span class="e" aria-hidden="true">'+catEmoji(c,qa.type)+'</span>'+esc(c)+'</button>';}).join('')+'</div>'+
-    '<div class="qa-row"><select class="inp" data-chg="qa-acc" aria-label="Account">'+qaAccounts(qa.type).map(function(a){return '<option value="'+esc(a.id)+'"'+(a.id===qa.acc?' selected':'')+'>'+(qa.type==='income'?'To ':'From ')+esc(a.name)+'</option>';}).join('')+'</select>'+
+    '<div class="qa-cats">'+qaChoices(qa.type).map(function(c){return '<button class="qa-cat'+(qa.cat===c?' on':'')+'" data-act="qa-cat" data-c="'+esc(c)+'"><span class="e" aria-hidden="true">'+catEmoji(c,qa.type)+'</span>'+esc(c)+'</button>';}).join('')+'</div>'+
+    '<div class="qa-row">'+
       '<input class="inp" data-inp="qa-note" placeholder="Where? (e.g. Jollibee)" aria-label="Description" maxlength="80" autocomplete="off" list="qaDescList" value="'+esc(qa.note)+'">'+
       '<datalist id="qaDescList">'+knownDescriptions(qa.type).map(function(d){return '<option value="'+esc(d)+'">';}).join('')+'</datalist></div>'+
     '<div class="mem-hint" id="qaMem"></div>'+
     '<div class="qa-keys">'+['1','2','3','4','5','6','7','8','9','.','0','ok'].map(function(k){
       return k==='ok'?'<button class="qa-key ok" data-act="qa-save" aria-label="Save">'+I('check',26)+'</button>':'<button class="qa-key" data-act="qa-key" data-k="'+k+'">'+k+'</button>';}).join('')+'</div>'+
-    '<button class="qa-more" data-act="qa-more">Transfer, Card Payment Or More Details</button>';
+    (qa.editId?'<button class="qa-del" data-act="qa-delete">'+I('trash',15)+' Delete this entry</button>':'');
   const on=root.querySelector('.qa-cat.on');if(on&&on.scrollIntoView)try{on.scrollIntoView({block:'nearest',inline:'center'});}catch(e){}
 }
 function qaRecall(){
@@ -1095,14 +1185,11 @@ function qaRecall(){
   const m=recallFor(qa.note,qa.type);
   if(!m){hint.textContent='';return;}
   const got=[];
-  if(!qa.catPicked&&m.category&&qaCats(qa.type).indexOf(m.category)>=0){
-    qa.cat=m.category;got.push(m.category);
-    document.querySelectorAll('.qa-cat').forEach(function(b){b.classList.toggle('on',b.dataset.c===m.category);});
+  const mc=m.category&&qa.type==='expense'&&bucketOfCat(m.category)?BUCKET_CAT[bucketOfCat(m.category)]:m.category;
+  if(!qa.catPicked&&mc&&qaChoices(qa.type).indexOf(mc)>=0){
+    qa.cat=mc;got.push(mc);
+    document.querySelectorAll('.qa-cat').forEach(function(b){b.classList.toggle('on',b.dataset.c===mc);});
     const on=document.querySelector('.qa-cat.on');if(on&&on.scrollIntoView)try{on.scrollIntoView({block:'nearest',inline:'center'});}catch(e){}
-  }
-  if(!qa.accPicked&&m.account&&qaAccounts(qa.type).some(function(a){return a.id===m.account;})){
-    qa.acc=m.account;got.push(acctName(m.account));
-    const sel=document.querySelector('[data-chg="qa-acc"]');if(sel)sel.value=m.account;
   }
   hint.innerHTML=got.length?I('sparkle',13)+' Remembered: '+esc(got.join(' \u00b7 ')):'';
 }
@@ -1125,16 +1212,45 @@ function qaSave(){
   if(!qa)return;
   const amount=round2(parseFloat(qa.amt));
   if(!(amount>0)){toast('Type an amount first.','err');return;}
-  const acc=accountById(qa.acc);
-  if(!acc){toast('Pick an account first.','err');return;}
-  const cat=qa.cat||(qa.type==='income'?'Other Income':'Other');
-  const t={id:uid('TXN'),date:qa.date,type:qa.type,description:(qa.note||'').trim()||cat,amount:amount,category:cat,
-    fromAccount:qa.type==='expense'?acc.id:null,toAccount:qa.type==='income'?acc.id:null,method:'',notes:'',tags:[],recurringId:null,refundOf:null};
-  try{localStorage.setItem('badyet_qa_acc_'+qa.type,acc.id);}catch(e){}
-  qa=null;closeModal();
-  mutate(function(){state.transactions.push(t);});
-  toast('Added '+money(amount)+' for '+cat,'ok');
+  const cat=qa.cat||(qa.type==='income'?'Other Income':'Needs');
+  const desc=(qa.note||'').trim()||cat;
+  const q=qa;qa=null;closeModal();
+  mutate(function(){
+    const acc=walletId();
+    let t=q.editId&&state.transactions.find(function(x){return x.id===q.editId;});
+    if(!t){t={id:uid('TXN'),method:'',notes:'',tags:[],recurringId:null,refundOf:null};state.transactions.push(t);}
+    const keepAcc=t.fromAccount||t.toAccount||acc;
+    Object.assign(t,{date:q.date,type:q.type,description:desc,amount:amount,category:cat,
+      fromAccount:q.type==='expense'?keepAcc:null,toAccount:q.type==='income'?keepAcc:null});
+  });
+  toast((q.editId?'Saved ':'Added ')+money(amount)+(q.type==='income'?' income':' to '+cat),'ok');
 }
+function qaDelete(){
+  if(!qa||!qa.editId)return;
+  const id=qa.editId;qa=null;
+  confirmDialog('Delete this entry?','It will be removed from Home, History and your Google Sheet.','Delete',true,function(){
+    mutate(function(){state.transactions=state.transactions.filter(function(x){return x.id!==id;});});
+    toast('Deleted.','ok');});
+}
+/* ---------------- Basic calculator ---------------- */
+let calcS=null;
+const CALC_KEYS=['C','⌫','%','÷','7','8','9','×','4','5','6','−','1','2','3','+','±','0','.','='];
+function calcShow(){
+  const d=$('#calcDisp');if(!d||!calcS)return;
+  const v=calcS.disp;
+  d.textContent=v==='Error'?'Error':(function(){const neg=v.charAt(0)==='-';const p=(neg?v.slice(1):v).split('.');
+    return (neg?'−':'')+Number(p[0]||'0').toLocaleString('en-PH')+(p.length>1?'.'+p[1]:'');})();
+  const o=$('#calcOp');if(o)o.textContent=calcS.op&&calcS.acc!==null?calcNum(calcS.acc)+' '+calcS.op:'';
+}
+function openCalc(){
+  calcS=calcS||calcInit();
+  openModal({title:'Calculator',noFocus:true,body:'<div class="calc"><div class="calc-op" id="calcOp"></div><div id="calcDisp" aria-live="polite"></div>'+
+    '<div class="calc-keys">'+CALC_KEYS.map(function(k){
+      const cls=['÷','×','−','+','='].indexOf(k)>=0?' op':['C','⌫','%','±'].indexOf(k)>=0?' fn':'';
+      return '<button class="calc-key'+cls+'" data-act="calc-key" data-k="'+k+'" aria-label="'+({'⌫':'Backspace','±':'Plus or minus','C':'Clear'}[k]||k)+'">'+k+'</button>';}).join('')+'</div></div>'});
+  calcShow();
+}
+function calcKey(k){if(!calcS)calcS=calcInit();calcS=calcPress(calcS,k);calcShow();}
 function qaMore(){
   if(!qa)return;
   const p={type:qa.type,date:qa.date,category:qa.cat,description:qa.note,amount:qa.amt?round2(parseFloat(qa.amt)):''};
@@ -1167,13 +1283,33 @@ document.addEventListener('click',function(e){
     case 'sb-close':document.body.classList.remove('sb-open');break;
     case 'add-txn':case 'txn-add':closeModal();openQuickAdd();break;
     case 'more-open':openMore();break;
-    case 'dash-metric':ui.dash.metric=d.m||'spent';render();break;
+    case 'money-view':setMoneyView(d.v);render();break;
+    case 'chain-drill':{
+      const cf=cashFlow(moneyView(),ui.month),step=d.step;
+      if(step==='start'||step==='now'){nav('accounts');break;}
+      const ids=(cf.items[step]||[]).map(function(t){return t.id;});
+      ui.txn=freshTxnFilter({from:monthStart(ui.month),to:monthEnd(ui.month)});ui.txn.ids=ids;ui.txn.idsLabel=(step==='spent'?'Spent':'Earned')+' this month';ui.dash.showActivity=true;nav('dashboard');
+      setTimeout(function(){const sec=document.getElementById('homeActivitySec');if(sec&&sec.scrollIntoView)sec.scrollIntoView({behavior:'smooth',block:'start'});},40);
+      break;}
     case 'set-month':setMonth(d.k);break;
-    case 'qa-type':if(qa&&qa.type!==d.t){qa.type=d.t;qa.cat=qaCats(d.t)[0];qa.acc=qaDefaultAcc(d.t);qa.catPicked=qa.accPicked=false;qaDraw();qaRecall();}break;
+    case 'qa-type':if(qa&&qa.type!==d.t){qa.type=d.t;qa.cat=qaChoices(d.t)[0];qa.catPicked=false;qaDraw();qaRecall();}break;
     case 'qa-day':if(qa){qa.date=d.d;document.querySelectorAll('.qa-day').forEach(function(b){b.classList.toggle('on',b.dataset.d===d.d);});}break;
     case 'qa-cat':if(qa){qa.cat=d.c;qa.catPicked=true;document.querySelectorAll('.qa-cat').forEach(function(b){b.classList.toggle('on',b.dataset.c===d.c);});}break;
     case 'qa-key':qaKey(d.k);break;
     case 'qa-save':qaSave();break;
+    case 'qa-delete':qaDelete();break;
+    case 'qa-open':closeModal();openQuickAdd(null,{type:d.t,cat:d.c});break;
+    case 'tx-open':{const t=state.transactions.find(function(x){return x.id===d.id;});if(t)openQuickAdd(t);break;}
+    case 'calc-open':closeModal();openCalc();break;
+    case 'sav-divide':closeModal();openSplitModal();break;
+    case 'sav-withdraw':closeModal();openContribModal(null,'withdraw');break;
+    case 'goal-takeout':closeModal();openContribModal(d.id,'takeout');break;
+    case 'goal-putin':closeModal();openContribModal(d.id,'putin');break;
+    case 'sav-free-open':openFreeSheet();break;
+    case 'goal-open':openGoalSheet(d.id);break;
+    case 'calc-key':calcKey(d.k);break;
+    case 'bucket-open':ui.hist.b=d.b||'';ui.hist.q='';nav('history');break;
+    case 'hist-bucket':ui.hist.b=d.b;render();break;
     case 'qa-more':qaMore();break;
     case 'month-prev':setMonth(monthAdd(ui.month,-1));break;
     case 'month-next':setMonth(monthAdd(ui.month,1));break;
@@ -1182,6 +1318,11 @@ document.addEventListener('click',function(e){
       render();
       if(ui.dash.showActivity){const sec=document.getElementById('homeActivitySec');if(sec&&sec.scrollIntoView)sec.scrollIntoView({behavior:'smooth',block:'start'});}
       break;
+    case 'set-palette':{
+      const v=d.p||'mono';const nm=(PALETTES.find(function(x){return x[0]===v;})||PALETTES[0])[1];
+      mutate(function(){state.settings.palette=v;applyPalette();});
+      toast(nm+' colors on.','ok');
+      break;}
     case 'set-theme':{
       const v=d.v||'light';
       mutate(function(){state.settings.theme=v;applyTheme();});
@@ -1210,6 +1351,7 @@ document.addEventListener('click',function(e){
       updateTxnTable();break;
     case 'tx-page':ui.txn.page+=Number(d.d)||0;updateTxnTable();window.scrollTo({top:0,behavior:'smooth'});break;
     case 'tx-clear':ui.txn=freshTxnFilter();render();break;
+    case 'txn-clear-ids':delete ui.txn.ids;delete ui.txn.idsLabel;render();break;
     case 'tx-export':
       if(ui.section==='analytics')exportCSVTxns(monthTxns(ui.month),ui.month);
       else if(ui.section==='transactions')exportCSVTxns(filteredTxns(),'filtered-'+TODAY());
@@ -1255,9 +1397,10 @@ document.addEventListener('click',function(e){
     case 'goal-add':openGoalModal(null);break;
     case 'goal-edit':{const g=state.goals.find(function(x){return x.id===d.id;});closeModal();if(g)openGoalModal(g);break;}
     case 'goal-del':{const g=state.goals.find(function(x){return x.id===d.id;});if(!g)break;
-      confirmDialog('Delete goal?','Delete \u201c'+esc(g.name)+'\u201d? Any transfers you recorded stay in your history.','Delete',true,function(){
+      confirmDialog('Delete goal?','Delete \u201c'+esc(g.name)+'\u201d?'+(g.saved>0?' Its '+money(g.saved)+' goes back to your savings that aren\u2019t in a goal.':''),'Delete',true,function(){
         mutate(function(){state.goals=state.goals.filter(function(x){return x.id!==d.id;});});toast('Goal deleted.','ok');});break;}
     case 'goal-contrib':openContribModal(d.id);break;
+    case 'goal-deduct':openContribModal(d.id,'deduct');break;
     case 'debt-pay':{const a=accountById(d.id);if(!a)break;
       const bank=state.accounts.find(function(x){return !x.archived&&x.type==='bank';});
       openTxnModal(null,{type:'cc_payment',toAccount:a.id,fromAccount:bank?bank.id:'',description:'Payment \u2014 '+a.name,amount:(Math.min(a.plannedPayment||a.minPayment||0,Math.max(0,accountBalance(a.id)))||'')});break;}
@@ -1285,7 +1428,7 @@ document.addEventListener('click',function(e){
     case 'pin-off':confirmDialog('Turn off PIN lock?','Anyone with your app link will be able to open it again.','Turn off',true,function(){closeModal();pinOff();});break;
     case 'set-reset-demo':confirmDialog('Reset to demo data?','This replaces all your current data'+(Sync.url?' (including your Google Sheet)':'')+' with the sample dataset.','Reset to demo',true,function(){
       seedDemo();ui.month=monthKey(TODAY());refresh();toast('Demo data restored.','ok');});break;
-    case 'set-wipe':confirmDialog('Erase everything?','This permanently deletes all accounts, transactions, budgets, schedules and goals'+(Sync.url?' <b>from this app and your Google Sheet</b>':'')+'. Download a backup first if you might need it.','Erase all data',true,function(){
+    case 'set-wipe':confirmDialog(state.isDemo?'Clear sample data?':'Erase all your data?',state.isDemo?'The sample entries will be removed so you can start with your own.':'This permanently deletes everything you added'+(Sync.hosted||Sync.url?', including the cloud backup':'')+'. It can\u2019t be undone.',state.isDemo?'Clear':'Erase',true,function(){
       state=blankState();ui.month=monthKey(TODAY());refresh();toast('All data erased.','ok');});break;
     /* --- Google Sheets --- */
     case 'sync-chip':
@@ -1327,6 +1470,8 @@ document.addEventListener('input',function(e){
   const f=e.target.dataset&&e.target.dataset.inp;
   if(!f)return;
   if(f==='qa-note'&&qa){qa.note=e.target.value;qaRecall();return;}
+  if(f==='hist-q'){clearTimeout(qTimer);qTimer=setTimeout(function(){ui.hist.q=e.target.value;render();
+    const el=document.querySelector('[data-inp="hist-q"]');if(el){el.focus();const n=el.value.length;try{el.setSelectionRange(n,n);}catch(x){}}},250);return;}
   if(f==='txn-q'){clearTimeout(qTimer);qTimer=setTimeout(function(){ui.txn.q=e.target.value;ui.txn.page=1;updateTxnTable();},250);}
   if(f==='fc-income'){ui.scenario.incomePct=Number(e.target.value)||0;
     const sl=e.target.closest('.sl-row').querySelector('.slv');if(sl)sl.textContent=(ui.scenario.incomePct>0?'+':'')+ui.scenario.incomePct+'%';
@@ -1391,6 +1536,13 @@ function updateFcOut(){const w=$('#fcOut');if(!w)return;
 function selfTest(){
   const res=[];
   const T=function(name,fn){try{fn();res.push([name,true,'']);}catch(e){res.push([name,false,String((e&&e.message)||e)]);}};
+  T('Cash flow balances',function(){
+    ['liquid','savings','both'].forEach(function(v){const c=cashFlow(v,ui.month);
+      if(Math.abs(c.start+c.earned-c.spent-c.now)>=0.01)throw new Error(v+' chain does not balance');
+      if(monthKey(TODAY())===ui.month&&Math.abs(c.now-cashNow(v))>=0.01)throw new Error(v+' now ≠ live balances');});
+    const L=cashFlow('liquid',ui.month),S=cashFlow('savings',ui.month),B=cashFlow('both',ui.month);
+    if(Math.abs(L.now+S.now-B.now)>=0.01)throw new Error('liquid + savings ≠ both');
+  });
   T('Transfer does not affect income/expense totals',function(){
     const as=state.accounts.filter(function(a){return ASSETS.includes(a.type);});
     if(as.length<2)return;
@@ -1442,7 +1594,7 @@ function installPanelHTML(){
   else if(installEvt)body='<p class="pin-txt">Put Badyet on your home screen. It opens full screen, like any other app.</p><button class="btn btn-primary" data-act="pwa-install">'+I('dl',15)+' Install App</button>';
   else if(isIOS())body='<p class="pin-txt" style="margin:0">In Safari, tap <b>Share</b> '+I('ul',14)+' then <b>Add to Home Screen</b>.</p>';
   else body='<p class="pin-txt" style="margin:0">Open your browser menu <b>\u22ee</b> and choose <b>Install app</b> or <b>Add to Home screen</b>.</p>';
-  return '<div class="panel" style="margin-bottom:16px"><div class="panel-head"><h3>Install On This Device</h3></div><div class="panel-body">'+body+'</div></div>';
+  return '<div class="panel" style="margin-bottom:12px"><div class="panel-head"><h3>Install On This Device</h3></div><div class="panel-body">'+body+'</div></div>';
 }
 
 /* First read from the sheet (also runs again right after unlocking). */
@@ -1457,7 +1609,7 @@ function firstLoad(){
       if(dd.__pin!==undefined)setPinFlag(!!dd.__pin);
       noteServerFlags(dd);
       if(dd.__sheetUrl)SHEET_LINK=String(dd.__sheetUrl);
-      if(!(dd.Accounts||[]).length&&!(dd.Transactions||[]).length){setSyncStatus('ok');openSetup({fresh:true});}
+      if(!(dd.Accounts||[]).length&&!(dd.Transactions||[]).length){setSyncStatus('ok');openInitChoice();}
       else{applyRemote(dd,true);setSyncStatus('ok');if(HOSTED)toast('Loaded '+state.transactions.length+' transactions from your Google Sheet.','ok');}
     }catch(e){if(!e.locked){setSyncStatus('error',e.message);toast(HOSTED?'Couldn\u2019t read the sheet: '+e.message:e.message,'err');}}
   })();
@@ -1527,8 +1679,8 @@ function pinPanelHTML(){
   return accountPanelHTML()+(Sync.accountsOn?'':pinOnlyPanelHTML());
 }
 function pinOnlyPanelHTML(){
-  if(!Sync.url)return '<div class="panel" style="margin-bottom:16px"><div class="panel-head"><h3>PIN Lock</h3></div><div class="panel-body"><div class="note">Connect your Google Sheet first. The PIN is checked on Google\u2019s side, so it needs the sheet.</div></div></div>';
-  return '<div class="panel" style="margin-bottom:16px"><div class="panel-head"><h3>PIN Lock</h3><span class="badge '+(Sync.pinOn?'b-ok':'b-mut')+'" style="margin-left:auto">'+(Sync.pinOn?'On':'Off')+'</span></div><div class="panel-body">'+
+  if(!Sync.url)return '<div class="panel" style="margin-bottom:12px"><div class="panel-head"><h3>PIN Lock</h3></div><div class="panel-body"><div class="note">Connect your Google Sheet first. The PIN is checked on Google\u2019s side, so it needs the sheet.</div></div></div>';
+  return '<div class="panel" style="margin-bottom:12px"><div class="panel-head"><h3>PIN Lock</h3><span class="badge '+(Sync.pinOn?'b-ok':'b-mut')+'" style="margin-left:auto">'+(Sync.pinOn?'On':'Off')+'</span></div><div class="panel-body">'+
     (Sync.pinOn
       ?'<p class="pin-txt">Your app asks for a PIN on new devices. This device stays unlocked for 30 days, or until you lock it.</p>'+
         '<div class="split-btns"><button class="btn" data-act="pin-set">'+I('edit',15)+' Change PIN</button><button class="btn" data-act="pin-lock">'+I('lock',15)+' Lock Now</button><button class="btn btn-danger" data-act="pin-off">Turn Off</button></div>'
@@ -1575,8 +1727,8 @@ async function pinLockNow(){
     $('#sbCollapseIc').innerHTML=I('chevL',16);
     $('#burger').innerHTML=I('menu',20);
     $('#btnAddIc').innerHTML=I('plus',15);
-    [['#bnHome','home','Home'],['#bnTx','target','Budgets'],['#bnIns','card','Debt']].forEach(function(x){const el=$(x[0]);if(el)el.innerHTML=I(x[1],22)+'<span>'+x[2]+'</span>';});
-    if($('#bnMore'))$('#bnMore').innerHTML=I('menu',22)+'<span>More</span><span class="dotb" id="bnMoreDot" style="display:none"></span>';
+    [['#bnHome','home','Home'],['#bnTx','list','History'],['#bnIns','flag','Savings'],['#bnMore','menu','More']].forEach(function(x){const el=$(x[0]);if(el)el.innerHTML=I(x[1],22)+'<span>'+x[2]+'</span>';});
+    if($('#btnCalc'))$('#btnCalc').innerHTML=I('calc',20);
     if($('#bnAdd'))$('#bnAdd').innerHTML=I('plus',24);
     $('#mPrev').innerHTML=I('chevL',15);
     $('#mNext').innerHTML=I('chevR',15);
@@ -1593,7 +1745,7 @@ async function pinLockNow(){
     if(shut){try{localStorage.removeItem(LS_KEY);}catch(e){}}else saveLocal();
     Sync.pinOn=pinFlag();
     if(!shut)Sync.snap=loadSnap();
-    if(!shut&&ensurePlanBudgets())saveLocal();
+    if(!shut&&(ensurePlanBudgets()|(typeof repairDuplicateBudgets==='function'&&repairDuplicateBudgets()>0)))saveLocal();
     ui.dash.preset=state.settings.reportingPeriod||'month';
     ui.month=monthKey(TODAY());
     render();

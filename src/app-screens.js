@@ -1,18 +1,16 @@
 /* ---------------- UI framework ---------------- */
 const TXN_PER=25;
 function freshTxnFilter(o){return Object.assign({q:'',type:'',cat:'',acc:'',from:'',to:'',sort:'date',dir:'desc',page:1},o||{});}
-let ui={section:'dashboard',month:monthKey(TODAY()),
+let ui={section:'dashboard',month:monthKey(TODAY()),hist:{b:'',q:''},
   dash:{preset:'month',from:'',to:'',metric:'spent',showActivity:false},
   txn:freshTxnFilter(),
   fc:{horizon:1},an:{hist:6},
   scenario:{incomePct:0,diningCut:0,oneTime:0,oneTimeWhen:1,monthlyAdj:0}};
 let fcCache=null,dashCache=null;
 const SECTIONS={
-  dashboard:{title:'Home',sub:'4 Tanks & Activity',icon:'home',usesMonth:true},
-  budgets:{title:'Budgets',sub:'Plan Breakdown & Category Limits',icon:'target',usesMonth:true},
-  debt:{title:'Debt',sub:'Payoff Plan & Net Income Impact',icon:'card',usesMonth:false},
-  goals:{title:'Savings',sub:'Savings Subcategories & Goals',icon:'flag',usesMonth:false},
-  accounts:{title:'Accounts',sub:'Where Your Money Sits',icon:'wallet',usesMonth:false},
+  dashboard:{title:'Home',sub:'Income, Needs, Wants, Debts & Savings',icon:'home',usesMonth:true},
+  history:{title:'History',sub:'Everything you added',icon:'list',usesMonth:true},
+  goals:{title:'Savings',sub:'Your savings goals',icon:'flag',usesMonth:false},
   settings:{title:'Settings',sub:'Appearance, Sheet & Backup',icon:'gear',usesMonth:false}};
 function toast(msg,type){
   const d=document.createElement('div');d.className='toast '+(type||'');
@@ -44,6 +42,7 @@ function refresh(){saveState();render();}
 function nav(sec){if(!SECTIONS[sec])return;ui.section=sec;document.body.classList.remove('sb-open');render();window.scrollTo({top:0});}
 function setMonth(k){if(!/^\d{4}-\d{2}$/.test(k))return;ui.month=k;$('#monthPick').value=k;
   if(ui.dash.showActivity){ui.txn.from=monthStart(k);ui.txn.to=monthEnd(k);ui.txn.page=1;}
+  delete ui.txn.ids;delete ui.txn.idsLabel;   // a drill-down belongs to one month
   render();}
 function render(){
   try{renderInner();}
@@ -69,7 +68,7 @@ function renderInner(){
   if(badge){badge.style.display=od?'':'none';badge.textContent=od;}
   $('#demoChip').style.display=state.isDemo?'':'none';
   document.querySelectorAll('#bottomNav .bn').forEach(function(b){
-    const s=b.dataset.sec;b.classList.toggle('on',s?s===ui.section:['dashboard','budgets','debt'].indexOf(ui.section)<0);});
+    const s=b.dataset.sec;b.classList.toggle('on',s===ui.section);});
   const md=$('#bnMoreDot');if(md)md.style.display=od?'':'none';
   $('#view').innerHTML=(RENDER[ui.section]||RENDER.dashboard)();
   try{
@@ -79,7 +78,7 @@ function renderInner(){
       attachHover('dashTrendWrap',dashCache.labels,[{name:'Daily spending',color:'var(--c2)',data:dashCache.series}]);
   }catch(e){console.error(e);}
 }
-function mutate(fn){fn();refresh();}
+function mutate(fn){fn();if(ui.txn&&ui.txn.ids){delete ui.txn.ids;delete ui.txn.idsLabel;}refresh();}   // any change to the data ends a drill-down, so nothing new is hidden
 
 /* ---------------- Shared render helpers ---------------- */
 const typeBadge=t=>'<span class="badge '+TYPE_CLS[t]+'">'+TYPE_LBL[t]+'</span>';
@@ -272,8 +271,10 @@ function openDebtFreeCongratsModal(paidNames,freedMonthly){
   });
 }
 function tankLiquidHTML(pct,cls){
-  /* Map 0..100% into 12..85% vessel height so every tank always shows sloshing, rippling water waves! */
-  const vis=pct<=0?12:(16+(clamp(pct,0,100)*0.69));
+  /* Water height is the real percent: an empty tank is empty; a tiny amount still shows a sliver. */
+  const p=clamp(Number(pct)||0,0,100);
+  if(p<=0)return '<div class="tank-liquid'+(cls?' '+cls:'')+'" style="height:0%;visibility:hidden"></div>';
+  const vis=Math.max(4,p);
   const waveFront='M0,12 C40,24 80,0 120,12 C160,24 200,0 240,12 C280,24 320,0 360,12 C400,24 440,0 480,12 L480,26 L0,26 Z';
   const waveBack='M0,12 C35,2 85,22 120,12 C155,2 205,22 240,12 C275,2 325,22 360,12 C395,2 445,22 480,12 L480,26 L0,26 Z';
   return '<div class="tank-liquid'+(cls?' '+cls:'')+'" style="height:'+vis.toFixed(1)+'%">'+
@@ -332,22 +333,12 @@ function debtFreeAndNetIncomeHTML(k){
   const dFreq=debtFreqAmt(debtMo,tm.debts.freq);
   const isFree=tm.debts.rem<=0;
   const mos=Math.max(1,tm.debts.months||1);
-  const labels=['Now'],balSeries=[round2(tm.debts.rem)];
-  if(!isFree){
-    for(let m=1;m<=mos;m++){
-      labels.push('M'+m+' ('+fmtMonthYear(m).slice(0,3)+')');
-      balSeries.push(Math.max(0,round2(tm.debts.rem-(tm.debts.rem/mos)*m)));
-    }
-  }else{
-    for(let m=1;m<=3;m++){labels.push('M'+m);balSeries.push(0);}
-  }
   const primaryDebt=tm.debts.lines[0]||null;
   const termBtns=primaryDebt?[1,2,3,6,9,12].map(m=>'<button type="button" class="btn btn-sm'+(primaryDebt.months===m?' btn-primary':'')+'" data-act="debt-term-set" data-id="'+esc(primaryDebt.id)+'" data-m="'+m+'">'+m+' mo'+(m===1?'':'s')+'</button>').join(''):'';
   return (isFree?debtFreeCongratsBannerHTML(tm):'')+
     '<section class="debt-widgets" aria-label="Debt-Free Status and Net Income Impact">'+
     /* Left: Debt-Free Status & Payoff Chart */
-    '<div class="panel"><div class="panel-head"><h3>'+I('trend',16)+' Debt-Free Chart</h3>'+
-      '<span class="df-badge'+(isFree?' free':'')+'" style="margin-left:auto">'+(isFree?I('check',13)+' Debt-Free 🎉':('Debt-Free in '+mos+' mo'+(mos===1?'':'s')+' ('+fmtMonthYear(mos)+')'))+'</span></div>'+
+    '<div class="panel"><div class="panel-head"><h3>'+I('trend',16)+' Payoff</h3></div>'+
       '<div class="panel-body">'+
         (isFree
           ?'<div class="note" style="margin-bottom:10px"><b>Congratulations! You have no debt! 🎉</b> Your Debts tank is at ₱0 and any completed debt plan has been removed.</div>'
@@ -355,21 +346,17 @@ function debtFreeAndNetIncomeHTML(k){
              '<span style="font-size:13px;color:var(--muted)">Left: <b style="color:var(--ink)">'+money(tm.debts.rem)+'</b> of '+money(tm.debts.total)+'</span>'+
              (termBtns?'<div class="split-btns" style="align-items:center"><span style="font-size:12px;color:var(--muted)">Term:</span>'+termBtns+'</div>':'')+
            '</div>')+
-        svgLine({w:520,h:175,labels:labels,series:[{name:'Remaining debt',color:'var(--ink)',data:balSeries,area:true}]})+
-        '<div class="kv" style="margin-top:8px"><span class="k">Scheduled payoff</span><span class="v">'+(isFree?'₱0 / mo (Debt-Free)':money(dFreq.amt)+dFreq.lbl+' ('+money(debtMo)+'/mo)')+'</span></div>'+
+        '<div class="kv" style="margin-top:4px"><span class="k">Scheduled payoff</span><span class="v">'+(isFree?'₱0 / mo (Debt-Free)':money(dFreq.amt)+dFreq.lbl+' ('+money(debtMo)+'/mo)')+'</span></div>'+
       '</div></div>'+
     /* Right: Effect of Debt on Net Income Widget */
     '<div class="panel"><div class="panel-head"><h3>'+I('scale',16)+' Effect Of Debt On Net Income</h3>'+
-      '<span class="badge '+(isFree?'b-ok':debtSharePct>=20?'b-over':'b-watch')+'" style="margin-left:auto">'+(isFree?'0% Debt Burden':pctStr(debtSharePct)+' of Income')+'</span></div>'+
+      '<span class="df-badge'+(isFree?' free':'')+'" style="margin-left:auto">'+(isFree?I('check',13)+' Debt-Free 🎉':('Debt-Free in '+mos+' mo'+(mos===1?'':'s')+' ('+fmtMonthYear(mos)+')'))+'</span></div>'+
       '<div class="panel-body">'+
+        '<div class="kv"><span class="k">Share of income</span><span class="v"><span class="badge '+(isFree?'b-ok':debtSharePct>=20?'b-over':'b-watch')+'">'+(isFree?'0% Debt Burden':pctStr(debtSharePct)+' of Income')+'</span></span></div>'+
         '<div class="kv"><span class="k">Monthly net income</span><span class="v">'+money(baseInc)+'</span></div>'+
         '<div class="kv"><span class="k">Debt payment ('+esc(dFreq.freqLbl)+')</span><span class="v neg">'+(debtMo>0?'−'+money(debtMo)+'/mo ('+money(dFreq.amt)+dFreq.lbl+')':'₱0.00')+'</span></div>'+
         '<div class="kv"><span class="k">Net income after debt</span><span class="v pos">'+money(netAfterDebt)+' ('+pctStr(keptSharePct)+')</span></div>'+
         '<div class="kv"><span class="k">Needs tank after debt</span><span class="v">'+money(tm.needs.cap)+' of '+money(tm.needs.gross)+'</span></div>'+
-        '<div class="net-bar" title="Net Income Kept vs Debt Drain">'+
-          '<i style="width:'+keptSharePct.toFixed(1)+'%;background:var(--ink)"></i>'+
-          '<i style="width:'+debtSharePct.toFixed(1)+'%;background:var(--c2)"></i>'+
-        '</div>'+
         '<div class="note" style="margin-top:8px">'+(isFree
           ?'<b>Congratulations!</b> 100% of your <b>'+money(baseInc)+'</b> net income is free for your Needs, Wants, and Savings tanks.'
           :'Once paid off in <b>'+mos+' month'+(mos===1?'':'s')+'</b>, the debt plan removes itself and <b>+'+money(debtMo)+'/mo</b> returns to your net income.')+
@@ -677,120 +664,113 @@ function openTankModal(tank){
 }
 
 function safeHTML(){
-  const s=safeToSpend();
+  const s=safeToSpend(),P=s.period;
   const row=function(l,v,cls){return '<div class="safe-r'+(cls?' '+cls:'')+'"><span>'+l+'</span><span class="num">'+v+'</span></div>';};
-  const sub=s.left>0?(money0(s.left)+' left for '+s.days+(s.days===1?' day':' days')+', until '+fmtDShort(s.end))
-    :(s.income+s.incomeDue>0?'Over by '+money0(-s.left)+'. More spending now eats into bills or savings.':'Add your pay as a bill (Bills \u2192 Income) so Badyet knows what\u2019s coming in.');
+  const half=P.share<1?(P.share===0.5?'\u00bd of ':Math.round(P.share*100)+'% of '):'';
+  const days=s.daysLeft+(s.daysLeft===1?' day':' days');
+  const sub=s.waiting?'Waiting for payday. Next pay: '+fmtDShort(P.next)+'.'
+    :s.left>0?money0(s.left)+' left for '+days+', until '+fmtDShort(P.end)+'.'
+    :'Over by '+money0(-s.left)+' this pay period. Spending more now eats into savings or debt money.';
   return '<section class="safe" aria-label="Safe to spend today">'+
     '<div class="safe-lb">Safe To Spend Today</div>'+
     '<div class="safe-v">'+money0(s.perDay)+'<small> / day</small></div>'+
     '<div class="safe-sub">'+esc(sub)+'</div>'+
+    '<div class="safe-note">From this pay period\u2019s income. You have '+money0(s.liquid)+' in liquid accounts.</div>'+
     '<details class="safe-how"><summary>How It\u2019s Worked Out</summary>'+
-      row('Income received',money0(s.income))+
-      (s.incomeDue?row('Pay still coming','+'+money0(s.incomeDue)):'')+
-      row('Bills still due'+(s.nBills?' ('+s.nBills+')':''),'\u2212'+money0(s.billsDue))+
-      (s.goals?row('Goal savings','\u2212'+money0(s.goals)):'')+
-      row('Already spent','\u2212'+money0(s.spent))+
-      row('Left \u00f7 '+s.days+(s.days===1?' day':' days'),(s.left<0?'\u2212':'')+money0(Math.abs(s.left)),'tot')+
+      row('Earned since '+fmtDShort(P.start),money0(s.earned))+
+      row('\u2212 Savings'+(s.savingsShare?' ('+half+money0(s.savingsShare)+(s.savingsDone?' \u00b7 '+money0(s.savingsDone)+' done':'')+')':''),'\u2212'+money0(s.savingsLeft))+
+      (s.debtShare?row('\u2212 Debt'+(s.debtDone?' ('+money0(s.debtDone)+' paid)':''),'\u2212'+money0(s.debtLeft)):'')+
+      row('= For Needs + Wants',money0(s.allowance),'tot')+
+      row('\u2212 Spent so far','\u2212'+money0(s.spentNW))+
+      row('= Left \u00f7 '+days+' to payday',(s.left<0?'\u2212':'')+money0(Math.abs(s.left)),'tot')+
     '</details></section>';
 }
 function miniHTML(lb,sec,val){return '<button class="mini" data-act="nav" data-sec="'+sec+'"><div class="lb">'+lb+'</div><div class="vl">'+val+'</div></button>';}
+function moneyViewHTML(){
+  const v=moneyView();
+  return '<div class="mv-seg" role="group" aria-label="Money on Home">'+[['liquid','Liquid'],['savings','Savings'],['both','Both']].map(function(o){
+    return '<button type="button" data-act="money-view" data-v="'+o[0]+'" aria-pressed="'+(v===o[0])+'"'+(v===o[0]?' class="on"':'')+'>'+o[1]+'</button>';}).join('')+'</div>';
+}
+function chainHTML(k){
+  const v=moneyView(),c=cashFlow(v,k),isCur=k===monthKey(TODAY());
+  const tile=function(step,lbl,val,sign){return '<button type="button" class="chain-tile'+(step==='now'?' big':'')+'" data-act="chain-drill" data-step="'+step+'" aria-label="'+lbl+' '+money(val)+'">'+
+    '<span class="chain-l">'+lbl+'</span><span class="chain-v">'+(sign||'')+money0(val)+'</span></button>';};
+  const name={liquid:'liquid money',savings:'savings',both:'all your money'}[v];
+  return '<div class="chain" aria-label="Cash flow">'+tile('start','Start',c.start)+'<span class="chain-op">+</span>'+tile('earned','Earned',c.earned)+
+    '<span class="chain-op">\u2212</span>'+tile('spent','Spent',c.spent)+'<span class="chain-op">=</span>'+tile('now',isCur?'Now':'End',c.now)+'</div>'+
+    '<div class="chain-note">'+esc(name.charAt(0).toUpperCase()+name.slice(1))+': what you had at the start, what came in, what went out, what\u2019s left.</div>';
+}
+const BUCKET_COLOR={needs:'var(--ink)',wants:'#8a8f8c',debts:'var(--red)',savings:'var(--green,#1f7a4d)'};
+function txIcon(t){
+  if(t.type==='income')return I('coins',18);
+  const b=bucketOf(t);return I(b==='needs'?'home':b==='wants'?'bag':b==='debts'?'card':b==='savings'?'flag':'swap',18);
+}
+function txLabel(t){
+  if(t.type==='income')return t.category||'Income';
+  const b=bucketOf(t);
+  const lb=b?BUCKET_CAT[b]:(t.type==='transfer'?'Transfer':'Other');
+  return t.type==='refund'?lb+' · returned':lb;
+}
+function txRow(t){
+  const plus=t.type==='income'||t.type==='refund'||(t.type==='transfer'&&bucketAmt(t)<0);
+  return '<button class="row-tx" data-act="tx-open" data-id="'+esc(t.id)+'"><span class="ic" aria-hidden="true">'+txIcon(t)+'</span>'+
+    '<span class="nm"><b>'+esc(t.description||txLabel(t))+'</b><small>'+esc(txLabel(t))+' · '+fmtDShort(t.date)+'</small></span>'+
+    '<span class="am'+(t.type==='income'?' pos':'')+'">'+(plus?'+':'−')+money(t.amount)+'</span></button>';
+}
+/* Home's tanks: Income, Needs, Wants, Debts, Savings and Left. The water shows each one's share of this
+   month's income (Income is full, Left is what remains). Tap the tank to see its entries; the button adds one. */
+function bucketTanksHTML(m){
+  const over=m.left<0;
+  const tanks=[{k:'income',name:'Income',icon:catEmoji('Salary','income',15),val:m.income,pct:m.income>0?100:0,cls:'sav-fill',sub:'earned',add:'income'}]
+    .concat(BUCKETS.map(function(b){return {k:b,name:BUCKET_CAT[b],icon:catEmoji(BUCKET_CAT[b],'expense',15),val:m[b],neg:true,
+      pct:m.income>0?clamp(m[b]/m.income*100,0,100):0,cls:{needs:'',wants:'',debts:'debt-fill',savings:'sav-fill'}[b],sub:b==='savings'?'set aside':b==='debts'?'paid':'spent',add:'expense'};}))
+    .concat([{k:'left',name:over?'Over by':'Left',icon:I('coins',15),val:Math.abs(m.left),neg:over,pct:m.income>0&&!over?clamp(m.left/m.income*100,0,100):0,cls:over?'warn':'',sub:over?'spent too much':'still yours'}]);
+  return '<section class="tanks-sec" aria-label="Your tanks">'+
+    '<div class="tanks-grid">'+tanks.map(function(t){
+      const amt=(t.neg&&t.val>0?'−':'')+money0(t.val);
+      const act=t.add?'data-act="qa-open" data-t="'+t.add+'"'+(t.add==='expense'?' data-c="'+t.name+'"':'')+' aria-label="Add '+t.name+'"':'data-act="bucket-open" data-b="" aria-label="See all entries"';
+      return '<button type="button" class="tank-card" data-tank="'+t.k+'" data-bucket="'+t.k+'" '+act+'>'+
+        '<span class="tank-top"><span class="tank-title">'+t.icon+' '+t.name+'</span><span class="tank-pct">'+(m.income>0?Math.round(t.pct)+'%':'')+'</span></span>'+
+        '<span class="tank-vessel">'+tankLiquidHTML(t.pct,t.cls)+
+          '<span class="tank-vessel-overlay"><b class="bk-v">'+amt+'</b><small>'+t.sub+'</small></span></span>'+
+      '</button>';}).join('')+
+    '</div></section>';
+}
 RENDER.dashboard=function(){
-  dashCache=null;
-  const k=ui.month,today=TODAY(),isCur=k===monthKey(today);
-  const metric=ui.dash.metric||'spent';
-  const months=[];for(let i=5;i>=0;i--)months.push(monthAdd(k,-i));
-  const sums=months.map(function(m){return periodSummary(monthTxns(m));});
-  const pick=function(s){return metric==='earned'?s.income:metric==='left'?s.net:s.netExpense;};
-  const vals=sums.map(pick),S=sums[5],big=vals[5];
-  const tb=totalBudget(k);
-  const mLbl=monthLabel(k);
-  let sub;
-  if(metric==='spent')sub=tb>0?(pctStr(S.netExpense/tb*100)+' of your '+money0(tb)+' budget'):'spent in '+mLbl;
-  else if(metric==='earned')sub='earned in '+mLbl;
-  else sub='earned minus spent'+(S.savingsRate!=null?', '+pctStr(S.savingsRate)+' kept':'');
-  const cash=availableCash(),tm=tankMetrics(k),sDay=safeToSpend();
-  const list=monthTxns(k).slice().sort(function(a,b){return a.date<b.date?1:a.date>b.date?-1:0;});
-  const showAct=!!ui.dash.showActivity;
-
-  const left='<section class="hero">'+
-    '<div class="hero-pills">'+[['spent','Spent'],['earned','Earned'],['left','Left Over']].map(function(p){
-      return '<button class="pill'+(metric===p[0]?' on':'')+'" data-act="dash-metric" data-m="'+p[0]+'">'+p[1]+'</button>';}).join('')+'</div>'+
-    '<div class="hero-num">'+(big<0?'−':'')+money(Math.abs(big))+'</div>'+
-    '<div class="hero-sub">'+esc(sub)+'</div>'+
-    svgWave(vals,5)+
-    '<div class="months">'+months.map(function(m){return '<button data-act="set-month" data-k="'+m+'"'+(m===k?' class="on"':'')+'>'+MONS[Number(m.slice(5))-1]+'</button>';}).join('')+'</div>'+
-    (periodStartDay()>1?'<div class="hero-per">'+esc(periodLabel(k))+'</div>':'')+
-  '</section>'+
-  (isCur&&state.accounts.length?safeHTML():'')+
-  tanksHTML(k)+
-  debtFreeAndNetIncomeHTML(k);
-
-  const right='<section class="minis">'+
-      miniHTML('Cash','accounts',money0(cash))+
-      miniHTML('Debt','debt',tm.debts.rem>0?money0(tm.debts.rem):'Debt-Free 🎉')+
-      miniHTML('Safe / Day','budgets',money0(sDay.perDay))+'</section>'+
-    '<section class="blk" id="homeActivitySec">'+
-      '<button type="button" class="btn" style="width:100%;justify-content:space-between;padding:13px 18px;border-radius:20px;font-size:15px;font-weight:700'+(showAct?';background:var(--ink);color:var(--paper);border-color:var(--ink)':'')+'" data-act="home-act-toggle" aria-expanded="'+showAct+'">'+
-        '<span style="display:inline-flex;align-items:center;gap:9px">'+I('list',18)+' Activity</span>'+
-        '<span style="display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;opacity:.85">'+(showAct?'Hide Activity':('Search & View ('+list.length+')'))+' '+I(showAct?'chevD':'chevR',15)+'</span>'+
-      '</button>'+
-      (showAct
-        ?'<div class="home-act-panel">'+txnFiltersHTML()+'<div id="txnTableWrap">'+txnTableHTML()+'</div></div>'
-        :'')+
-    '</section>';
-  return connectBannerHTML()+'<div class="dash"><div>'+left+'</div><div>'+right+'</div></div>';
+  const m=monthBuckets(ui.month);
+  const over=m.left<0;
+  const base=Math.max(m.income,m.spent,1);
+  const pct=v=>m.income>0?Math.round(v/m.income*100)+'%':'';
+  const recent=monthTxns(ui.month).slice().sort(function(a,b){return a.date<b.date?1:a.date>b.date?-1:0;}).slice(0,6);
+  return '<div class="panel bk-card">'+
+    '<div class="bk-left'+(over?' over':'')+'"><div><div class="lb">'+(over?'Over by':'Left this month')+'</div>'+
+      '<div class="bk-v num">'+(over?'−':'')+money(Math.abs(m.left))+'</div>'+
+      '<div class="bk-sub">'+(m.income>0?'from '+money(m.income)+' income':'Add your income to start')+'</div></div></div>'+
+  '</div>'+
+  bucketTanksHTML(m)+
+  '<div class="panel recent" style="margin-top:12px"><div class="panel-head"><h3>Recent</h3>'+(recent.length?'<button class="link" style="margin-left:auto" data-act="nav" data-sec="history">See all</button>':'')+'</div><div class="panel-body" style="padding-top:0">'+
+    (recent.length?recent.map(txRow).join(''):'<div class="empty">Nothing added this month yet.<br>Tap the <b>Income</b> tank when you get paid, then the other tanks as you spend.</div>')+
+  '</div></div>';
 };
-
-/* ---------- Activity ---------- */
-function txnFiltersHTML(){
-  const t=ui.txn;
-  const cats=t.type==='income'?state.settings.incomeCats:(t.type?state.settings.expenseCats.map(function(c){return c.name;}):state.settings.expenseCats.map(function(c){return c.name;}).concat(state.settings.incomeCats));
-  const nAct=[t.type,t.cat,t.acc,t.from,t.to].filter(Boolean).length;
-  const sv=t.sort+'-'+t.dir;
-  return '<div class="filters">'+
-    '<div class="field grow"><input class="inp" placeholder="Search" aria-label="Search" value="'+esc(t.q)+'" data-inp="txn-q"></div>'+
-    '<div class="field sortf"><select class="inp" data-chg="txn-sort" aria-label="Sort">'+[['date-desc','Newest'],['date-asc','Oldest'],['amount-desc','Largest'],['amount-asc','Smallest']].map(function(o){return '<option value="'+o[0]+'"'+(sv===o[0]?' selected':'')+'>'+o[1]+'</option>';}).join('')+'</select></div>'+
-    '<details class="more-filters"'+(nAct?' open':'')+'><summary>Filters'+(nAct?' ('+nAct+')':'')+'</summary><div class="filters">'+
-    '<div class="field"><label>Type</label><select class="inp" data-chg="txn-type"><option value="">All</option>'+Object.keys(TYPE_LBL).map(function(x){return '<option value="'+x+'"'+(t.type===x?' selected':'')+'>'+TYPE_LBL[x]+'</option>';}).join('')+'</select></div>'+
-    '<div class="field"><label>Category</label><select class="inp" data-chg="txn-cat"><option value="">All</option>'+cats.map(function(c){return '<option value="'+esc(c)+'"'+(t.cat===c?' selected':'')+'>'+esc(c)+'</option>';}).join('')+'</select></div>'+
-    '<div class="field"><label>Account</label><select class="inp" data-chg="txn-acc"><option value="">All</option>'+state.accounts.map(function(a){return '<option value="'+esc(a.id)+'"'+(t.acc===a.id?' selected':'')+'>'+esc(a.name)+'</option>';}).join('')+'</select></div>'+
-    '<div class="field"><label>From</label><input type="date" class="inp" value="'+t.from+'" data-chg="txn-from"></div>'+
-    '<div class="field"><label>To</label><input type="date" class="inp" value="'+t.to+'" data-chg="txn-to"></div>'+
-    '<div class="field"><label>&nbsp;</label><button class="btn btn-sm" data-act="tx-clear">Reset</button></div>'+
-    '</div></details></div>';
-}
-function filteredTxns(){
-  const f=ui.txn,q=f.q.toLowerCase();
-  let list=state.transactions.filter(function(t){
-    if(q&&!(t.description.toLowerCase().includes(q)||(t.notes||'').toLowerCase().includes(q)||t.tags.some(function(x){return x.toLowerCase().includes(q);})))return false;
-    if(f.type&&t.type!==f.type)return false;
-    if(f.cat&&t.category!==f.cat)return false;
-    if(f.acc&&t.fromAccount!==f.acc&&t.toAccount!==f.acc)return false;
-    if(f.from&&t.date<f.from)return false;
-    if(f.to&&t.date>f.to)return false;
+RENDER.history=function(){
+  const h=ui.hist;const q=(h.q||'').trim().toLowerCase();
+  let list=monthTxns(ui.month).filter(function(t){
+    if(h.b==='income'&&t.type!=='income')return false;
+    if(h.b&&h.b!=='income'&&bucketOf(t)!==h.b)return false;
+    if(q&&(String(t.description)+' '+txLabel(t)).toLowerCase().indexOf(q)<0)return false;
     return true;});
-  list.sort(function(a,b){
-    const va=a[f.sort],vb=b[f.sort];
-    const c=va<vb?-1:va>vb?1:0;
-    return f.dir==='asc'?c:-c;});
-  return list;
-}
-function txnTableHTML(){
-  const list=filteredTxns();
-  const pages=Math.max(1,Math.ceil(list.length/TXN_PER));
-  ui.txn.page=clamp(ui.txn.page||1,1,pages);
-  const page=list.slice((ui.txn.page-1)*TXN_PER,ui.txn.page*TXN_PER);
-  const S=periodSummary(list);
-  if(!list.length)return '<div class="empty">'+(state.transactions.length?'Nothing matches.':'Nothing here yet.')+'<br>'+
-    (state.transactions.length?'<button class="btn btn-sm" style="margin-top:12px" data-act="tx-clear">Clear Filters</button>':'<button class="btn btn-sm btn-primary" style="margin-top:12px" data-act="add-txn">'+I('plus',14)+' Add One</button>')+'</div>';
-  return '<div class="tx-sum"><span><b>'+list.length+'</b> Items</span><span>In <b>'+money(S.income)+'</b></span><span>Out <b>'+money(S.netExpense)+'</b></span></div>'+
-    '<div class="txwrap">'+txListHTML(page,ui.txn.sort==='date')+'</div>'+
-    '<div class="pager">'+(pages>1?'<span>'+ui.txn.page+' / '+pages+'</span>'+
-    '<button class="btn btn-sm" data-act="tx-page" data-d="-1"'+(ui.txn.page<=1?' disabled':'')+' aria-label="Previous page">'+I('chevL',14)+'</button>'+
-    '<button class="btn btn-sm" data-act="tx-page" data-d="1"'+(ui.txn.page>=pages?' disabled':'')+' aria-label="Next page">'+I('chevR',14)+'</button>':'')+
-    '<button class="btn btn-sm" data-act="tx-export">'+I('dl',14)+' Export CSV</button></div>';
-}
+  list.sort(function(a,b){return a.date<b.date?1:a.date>b.date?-1:0;});
+  const tot=list.reduce(function(s,t){return s+(t.type==='income'?t.amount:(bucketOf(t)?bucketAmt(t):0));},0);
+  let last='',rows='';
+  list.forEach(function(t){if(t.date!==last){last=t.date;rows+='<div class="hist-day">'+fmtDate(t.date)+'</div>';}rows+=txRow(t);});
+  return '<div class="panel hist"><div class="panel-body">'+
+    '<div class="hist-chips" role="tablist">'+[['','All'],['income','Income']].concat(BUCKETS.map(function(b){return [b,BUCKET_CAT[b]];})).map(function(x){
+      return '<button data-act="hist-bucket" data-b="'+x[0]+'"'+(h.b===x[0]?' class="on"':'')+'>'+x[1]+'</button>';}).join('')+'</div>'+
+    '<input class="inp" data-inp="hist-q" placeholder="Search (e.g. Jollibee)" aria-label="Search" value="'+esc(h.q||'')+'">'+
+    '<div class="hist-count">'+list.length+' entr'+(list.length===1?'y':'ies')+(h.b?' · total '+money(Math.abs(tot)):'')+'</div>'+
+    (rows||'<div class="empty">Nothing here for this month.</div>')+
+  '</div></div>';
+};
 RENDER.transactions=function(){
   return '<div class="panel"><div class="panel-head"><h3>All Activity</h3><span style="margin-left:auto" class="split-btns"><button class="btn btn-sm btn-primary" data-act="add-txn">'+I('plus',14)+' Add</button></span></div>'+
   txnFiltersHTML()+'<div id="txnTableWrap">'+txnTableHTML()+'</div></div>'+
@@ -922,7 +902,7 @@ RENDER.analytics=function(){
     '</div></div>'+
   '</div>'+
 
-  '<div class="panel" style="margin-bottom:16px"><div class="panel-head"><h3>Unusual Spending</h3></div><div class="panel-body" style="padding-top:8px">'+
+  '<div class="panel" style="margin-bottom:12px"><div class="panel-head"><h3>Unusual Spending</h3></div><div class="panel-body" style="padding-top:8px">'+
     ((anoms.length||txAnoms.length)?
       anoms.map(function(a){return '<div class="insight warn"><div class="ii">'+I('alert',17)+'</div><div class="tx"><b>'+esc(a.cat)+' is running '+Math.round((a.spent/a.avg-1)*100)+'% above usual</b><span>'+money(a.spent)+' this month vs a '+base.__months+'-month average of '+money(a.avg)+' (rule: more than 150% and at least '+money(1000)+' above).</span>'+
       '<div class="act-row"><button class="btn btn-sm" data-act="drill" data-cat="'+esc(a.cat)+'" data-from="'+monthStart(k)+'" data-to="'+monthEnd(k)+'">Inspect</button><button class="btn btn-sm btn-ghost" data-act="ins-dismiss" data-key="anom:'+esc(a.cat)+':'+k+'">Dismiss for this month</button></div></div></div>';}).join('')+
@@ -982,7 +962,7 @@ function fcOutHTML(){
 }
 RENDER.forecast=function(){
   const sc=ui.scenario;
-  return '<div class="panel" style="margin-bottom:16px"><div class="panel-body">'+
+  return '<div class="panel" style="margin-bottom:12px"><div class="panel-body">'+
   '<div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center">'+
     '<div class="seg">'+[[1,'Rest of month'],[3,'3 months'],[6,'6 months'],[12,'12 months']].map(function(h){return '<button data-act="fc-horizon" data-h="'+h[0]+'"'+(ui.fc.horizon===h[0]?' class="on"':'')+'>'+h[1]+'</button>';}).join('')+'</div>'+
     '<span class="note" style="flex:1;min-width:220px">Everything after today is an estimate.</span>'+
@@ -997,42 +977,30 @@ RENDER.forecast=function(){
 };
 
 /* ---------- Goals ---------- */
+/* Savings tab: all tanks. Free = savings not in a goal yet; each goal fills toward its target; tap to act. */
 RENDER.goals=function(){
-  const cf=avgNetCashflow(3);
-  const totalT=state.goals.reduce(function(s,g){return s+g.target;},0),totalS=state.goals.reduce(function(s,g){return s+g.saved;},0);
-  const today=TODAY();
-  return '<div class="panel" style="margin-bottom:16px"><div class="panel-head"><h3>Savings goals</h3>'+
-  '<span class="sub">'+state.goals.length+' goal(s) \u00b7 '+money(totalS)+' of '+money(totalT)+' saved overall</span>'+
-  '<button class="btn btn-sm btn-primary" style="margin-left:auto" data-act="goal-add">'+I('plus',14)+' New goal</button></div></div>'+
-  (state.goals.length?state.goals.map(function(g){
-    const p=g.target>0?clamp(g.saved/g.target*100,0,100):0;
-    const monthsLeft=g.targetDate?Math.max(1,Math.round((parseISO(g.targetDate)-parseISO(today))/(30.44*86400000))):null;
-    const need=monthsLeft?round2(Math.max(0,g.target-g.saved)/monthsLeft):null;
-    const feasible=(need!=null&&cf!=null)?(need<=Math.max(cf,0)):null;
-    const done=g.target>0&&g.saved>=g.target;
-    const eta=(g.monthlyContribution>0&&g.target>g.saved)?addMonthsISO(today,Math.ceil((g.target-g.saved)/g.monthlyContribution)):null;
-    const etaTxt=done?'Complete \ud83c\udf89':(eta?fmtDate(eta):'Set a monthly amount');
-    const feasTxt=done?'<span class="badge b-ok">Reached</span>':(feasible==null?'\u2014':(feasible?'<span class="badge b-ok">Looks achievable</span>':'<span class="badge b-over">Tight / unlikely</span>'));
-    return '<div class="panel" style="margin-bottom:16px"><div class="panel-body">'+
-    '<div style="display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start">'+
-      '<div style="flex:1;min-width:230px"><h3 style="font-size:16px">'+esc(g.name)+'</h3>'+
-      '<div style="margin:8px 0 4px"><div class="meter"><div class="meter-fill" style="width:'+p.toFixed(1)+'%"></div></div></div>'+
-      '<div class="num" style="font-weight:700;font-size:13.5px">'+money(g.saved)+' of '+money(g.target)+' <span style="color:var(--muted);font-weight:500">('+pctStr(p)+')</span></div>'+
-      (g.targetDate?('<div style="font-size:12.5px;color:var(--muted);margin-top:4px">Target date: '+fmtDate(g.targetDate)+(monthsLeft?(' \u00b7 '+monthsLeft+' month(s) left'):'')+'</div>'):'')+
-      '</div>'+
-      '<div style="min-width:210px;flex:1">'+
-      '<div class="kv"><span class="k">Needed per month</span><span class="v">'+(need!=null?money(need):'\u2014')+'</span></div>'+
-      '<div class="kv"><span class="k">Your plan</span><span class="v">'+money(g.monthlyContribution)+'/mo</span></div>'+
-      '<div class="kv"><span class="k">Done by (at your plan)</span><span class="v">'+etaTxt+'</span></div>'+
-      '<div class="kv"><span class="k">Realistic?</span><span class="v">'+feasTxt+'</span></div>'+
-      (cf!=null?('<div style="color:var(--muted);font-size:11.5px;margin-top:4px">Avg net cash flow (3 mo): '+money(cf)+'/mo</div>'):'')+
-      '</div>'+
-      '<div class="split-btns" style="flex-direction:column">'+
-        '<button class="btn btn-sm btn-primary" data-act="goal-contrib" data-id="'+esc(g.id)+'">'+I('plus',14)+' Add money</button>'+
-        '<button class="btn btn-sm" data-act="goal-edit" data-id="'+esc(g.id)+'">'+I('edit',14)+' Edit</button>'+
-        '<button class="btn btn-sm btn-danger" data-act="goal-del" data-id="'+esc(g.id)+'">'+I('trash',14)+' Delete</button>'+
-      '</div></div></div></div>';}).join(''):'<div class="panel"><div class="empty">'+I('flag',30)+'<br><b>No savings goals yet.</b><br><button class="btn btn-sm btn-primary" style="margin-top:10px" data-act="goal-add">Create your first goal</button></div></div>')+
-  '<div class="note" style="margin-top:16px">\u201cAdd Money\u201d can also record a real transfer between your accounts.</div>';
+  const sp=savingsPool();
+  const tank=function(o){
+    return '<button type="button" class="tank-card" '+o.attrs+'>'+
+      '<span class="tank-top"><span class="tank-title">'+o.icon+' '+esc(o.name)+'</span><span class="tank-pct">'+o.pctTxt+'</span></span>'+
+      '<span class="tank-vessel">'+tankLiquidHTML(o.pct,o.cls||'')+
+        '<span class="tank-vessel-overlay"><b'+(o.id?' id="'+o.id+'"':'')+'>'+o.big+'</b><small>'+o.sub+'</small></span></span>'+
+    '</button>';
+  };
+  const tanks=[tank({attrs:'data-act="sav-free-open" data-tank="free" aria-label="Savings not in a goal"',icon:I('coins',15),name:'Not in a goal',
+    pct:sp.total>0?clamp(sp.free/sp.total*100,0,100):0,pctTxt:sp.total>0?Math.round(sp.free/sp.total*100)+'%':'',cls:'sav-fill',
+    id:'savFree',big:money0(sp.free),sub:'tap to divide'})]
+  .concat(state.goals.map(function(g){
+    const pct=g.target>0?clamp(g.saved/g.target*100,0,100):0;const done=g.target>0&&g.saved>=g.target;
+    return tank({attrs:'data-act="goal-open" data-id="'+esc(g.id)+'" data-tank="goal"',icon:I(done?'check':'flag',15),name:g.name,
+      pct:pct,pctTxt:Math.round(pct)+'%',big:money0(g.saved),sub:'of '+money0(g.target)});
+  }))
+  .concat(['<button type="button" class="tank-card tank-new" data-act="goal-add" aria-label="New goal">'+
+    '<span class="tank-top"><span class="tank-title">'+I('plus',15)+' New goal</span></span>'+
+    '<span class="tank-vessel"><span class="tank-vessel-overlay" style="mix-blend-mode:normal;color:var(--muted)"><b style="font-size:34px">+</b></span></span></button>']);
+  return '<div class="panel bk-card"><div class="bk-left"><div><div class="lb">Your savings</div>'+
+      '<div class="bk-v num" id="savTotal">'+money(sp.total)+'</div></div></div></div>'+
+    '<section class="tanks-sec" aria-label="Savings tanks"><div class="tanks-grid">'+tanks.join('')+'</div></section>';
 };
 
 /* ---------- Debt ---------- */
@@ -1050,8 +1018,6 @@ RENDER.debt=function(){
   const cardD=round2(liabs.filter(function(a){return a.type==='credit';}).reduce(function(s,a){return s+accountBalance(a.id);},0));
   const loanD=round2(liabs.filter(function(a){return a.type==='loan';}).reduce(function(s,a){return s+accountBalance(a.id);},0));
   const cur=monthKey(TODAY());
-  const trend=[];for(let i=5;i>=0;i--){const k=monthAdd(cur,-i);
-    trend.push({k:k,v:(k===cur?debt:round2(liabs.reduce(function(s,a){return s+accountBalance(a.id,monthEnd(k));},0)))});}
   const upcoming=liabs.filter(function(a){return a.dueDay&&accountBalance(a.id)>0;}).map(function(a){
     let d=cur+'-'+String(clamp(a.dueDay,1,dim(cur))).padStart(2,'0');
     if(d<TODAY())d=monthAdd(cur,1)+'-'+String(clamp(a.dueDay,1,dim(monthAdd(cur,1)))).padStart(2,'0');
@@ -1061,7 +1027,7 @@ RENDER.debt=function(){
     const pays=state.transactions.filter(function(t){return (t.type==='cc_payment'||t.type==='transfer')&&t.toAccount===a.id;}).sort(function(x,y){return x.date<y.date?1:-1;}).slice(0,5);
     const est=payoffEstimate(bal,a.apr,a.plannedPayment||a.minPayment);
     const estTxt=est?(est.ok?(est.months+' months \u00b7 ~'+money(est.interest)+' interest'):('<span class="neg">'+esc(est.reason)+'</span>')):(bal>0?'Set a planned payment':'\u2014');
-    return '<div class="panel" style="margin-bottom:16px"><div class="panel-body">'+
+    return '<div class="panel" style="margin-bottom:12px"><div class="panel-body">'+
     '<div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start">'+
     '<div style="flex:1;min-width:220px"><h3>'+I(a.type==='credit'?'card':'wallet',16)+' '+esc(a.name)+'</h3>'+
     '<div class="num" style="font-size:24px;font-weight:800;color:'+(bal>0?'var(--red)':'var(--teal)')+'">'+money(Math.abs(bal))+'</div>'+
@@ -1085,9 +1051,7 @@ RENDER.debt=function(){
   '<div class="kv"><span class="k">Loans</span><span class="v">'+money(loanD)+'</span></div>'+
   '<div class="kv"><span class="k">Net position (cash \u2212 debt)</span><span class="v '+(availableCash()-debt>=0?'pos':'neg')+'">'+money(availableCash()-debt)+'</span></div>'+
   '</div></div>'+
-  '<div class="panel"><div class="panel-head"><h3>Debt trend \u2014 6 months</h3></div><div class="panel-body">'+
-  svgLine({labels:trend.map(function(t){return MONS[Number(t.k.slice(5))-1];}),series:[{name:'Total debt',color:'var(--ink)',data:trend.map(function(t){return t.v;})}],emptyMsg:'No liabilities registered.'})+
-  '</div></div>'+
+
   '<div class="panel"><div class="panel-head"><h3>Upcoming payments</h3></div><div class="panel-body" style="padding-top:4px">'+
   (upcoming.length?upcoming.map(function(u){return '<div class="kv"><span class="k">'+esc(u.a.name)+' \u00b7 '+fmtDShort(u.d)+'</span><span class="v">'+(u.a.plannedPayment>0?('plan '+money(u.a.plannedPayment)):('min '+money(u.a.minPayment)))+'</span></div>';}).join(''):'<div class="note">No payment dates set. Add a due day when editing a card or loan.</div>')+
   '</div></div></div>'+liabCards;
@@ -1149,7 +1113,7 @@ RENDER.accounts=function(){
     '<button class="btn btn-sm" data-act="acc-arch" data-id="'+esc(a.id)+'">'+(a.archived?'Restore':'Archive')+'</button>'+
     (n===0?'<button class="icon-btn danger" data-act="acc-del" data-id="'+esc(a.id)+'" title="Delete (no transactions)">'+I('trash',15)+'</button>':'')+
     '</div></div></div>';};
-  return '<div class="panel" style="margin-bottom:16px"><div class="panel-body"><div class="statrail">'+
+  return '<div class="panel" style="margin-bottom:12px"><div class="panel-body"><div class="statrail">'+
   '<div class="stat"><div class="lb">Available cash & deposits</div><div class="vl num pos">'+money(cash)+'</div></div>'+
   '<div class="stat"><div class="lb">of which savings</div><div class="vl num">'+money(round2(assets.filter(function(a){return a.type==='savings'&&!a.archived;}).reduce(function(s,a){return s+accountBalance(a.id);},0)))+'</div></div>'+
   '<div class="stat"><div class="lb">Credit card debt</div><div class="vl num neg">'+money(round2(liabs.filter(function(a){return a.type==='credit'&&!a.archived;}).reduce(function(s,a){return s+accountBalance(a.id);},0)))+'</div></div>'+
@@ -1167,52 +1131,19 @@ RENDER.accounts=function(){
 function ordinal(n){const v=n%100;return n+((v>10&&v<14)?'th':(['th','st','nd','rd'][n%10]||'th'));}
 RENDER.settings=function(){
   const s=state.settings;
-  return '<div class="panel" style="margin-bottom:16px"><div class="panel-head"><h3>Appearance</h3></div><div class="panel-body">'+
+  return '<div class="panel" style="margin-bottom:12px"><div class="panel-head"><h3>Appearance</h3></div><div class="panel-body">'+
     '<div class="field" style="margin:0"><label>Color Theme</label><div class="seg theme-seg" role="radiogroup" aria-label="Color theme">'+[['light','sun','Light'],['dark','moon','Dark'],['auto','auto','Auto']].map(function(o){return '<button role="radio" aria-checked="'+(s.theme===o[0])+'" data-act="set-theme" data-v="'+o[0]+'"'+(s.theme===o[0]?' class="on"':'')+'>'+I(o[1],16)+' '+o[2]+'</button>';}).join('')+'</div>'+
     '<div class="hint">Auto follows your phone or computer.</div></div>'+
+    '<div class="field" style="margin:12px 0 0"><label>Colors</label><div class="pal-row" role="radiogroup" aria-label="Colors">'+
+      PALETTES.map(function(p){const on=(s.palette||'mono')===p[0];
+        return '<button class="pal" role="radio" aria-checked="'+on+'" data-act="set-palette" data-p="'+p[0]+'"><i style="background:'+p[3]+'"><b style="background:'+p[2]+'"></b></i>'+p[1]+'</button>';}).join('')+
+    '</div></div>'+
   '</div></div>'+
   installPanelHTML()+
-  '<div class="panel" style="margin-bottom:16px"><div class="panel-head"><h3>Budget Plan</h3>'+(hasPlan()?'<span class="badge b-ok" style="margin-left:auto">'+[state.plan.split.needs,state.plan.split.wants,state.plan.split.savings].join(' / ')+'</span>':'')+'</div><div class="panel-body">'+
-    (hasPlan()?'<p class="pin-txt">'+money0(state.plan.income)+' a month, paid '+PAYDAY_LBL[state.plan.payday].replace('Once, on','on').toLowerCase()+'. Change your income, split or categories anytime.</p><button class="btn" data-act="plan-edit">'+I('edit',15)+' Edit My Plan</button>'
-      :'<p class="pin-txt">Split your income into Needs, Wants and Savings. Budgets and goals fill in for you.</p><button class="btn btn-primary" data-act="plan-setup">'+I('sparkle',15)+' Set Up My Plan</button>')+'</div></div>'+
   pinPanelHTML()+
-  syncPanelHTML()+
-  '<div class="grid g-2">'+
-  '<div class="panel"><div class="panel-head"><h3>Preferences</h3></div><div class="panel-body">'+
-    '<div class="field"><label>Currency</label><select class="inp" disabled><option>Philippine Peso (PHP \u20b1)</option></select></div>'+
-    '<div class="field"><label>Date format</label><select class="inp" data-chg="set-datefmt">'+['MMM d, yyyy','dd MMM yyyy','yyyy-MM-dd','MM/dd/yyyy'].map(function(f){return '<option'+(s.dateFormat===f?' selected':'')+'>'+f+'</option>';}).join('')+'</select></div>'+
-    '<div class="field"><label for="setPsd">Budget month starts on</label><select class="inp" id="setPsd" data-chg="set-psd">'+
-      Array.from({length:28},function(_,i){const n=i+1;return '<option value="'+n+'"'+(s.monthStartDay===n?' selected':'')+'>'+(n===1?'1st (calendar month)':ordinal(n)+' of the month')+'</option>';}).join('')+'</select>'+
-      '<div class="hint">Set this to your payday. With the 15th, November runs '+fmtDShort('2026-11-15')+' \u2013 '+fmtDShort('2026-12-14')+'.</div></div>'+
-    '<div class="fgrid">'+
-    '<div class="field"><label>Budget warning at (%)</label><input type="number" class="inp" min="1" max="100" value="'+s.warnThreshold+'" data-chg="set-warn"></div>'+
-    '<div class="field"><label>Budget exceeded at (%)</label><input type="number" class="inp" min="1" max="200" value="'+s.dangerThreshold+'" data-chg="set-danger"></div></div>'+
-    (state.dismissed.length?'<button class="btn btn-sm" data-act="ins-restore">'+I('refresh',14)+' Show '+state.dismissed.length+' dismissed alerts again</button>':'')+
-  '</div></div>'+
-  '<div class="panel"><div class="panel-head"><h3>Categories</h3></div><div class="panel-body">'+
-    '<div class="subhead">Expense (tap a name to switch Needs / Wants)</div>'+
-    s.expenseCats.map(function(c){return '<div class="kv"><span class="k" style="cursor:pointer" data-act="cat-toggle" data-cat="'+esc(c.name)+'">'+esc(c.name)+(c.essential?' <span class="badge b-ok">Needs</span>':' <span class="badge b-mut">Wants</span>')+'</span>'+
-    '<span class="v"><button class="icon-btn danger" data-act="cat-del" data-cat="'+esc(c.name)+'" title="Delete category">'+I('trash',14)+'</button></span></div>';}).join('')+
-    '<div class="field" style="margin-top:12px"><label>Add category</label><div style="display:flex;gap:8px;flex-wrap:wrap"><input class="inp" id="newCatName" placeholder="e.g. Pets" style="flex:1;min-width:120px"><select class="inp" id="newCatKind" style="width:120px"><option value="expense">Expense</option><option value="income">Income</option></select><label class="check"><input type="checkbox" id="newCatEss"> Essential</label><button class="btn btn-teal btn-sm" data-act="cat-add">Add</button></div></div>'+
-    '<div class="subhead">Income</div>'+s.incomeCats.map(function(c){return '<span class="cat-chip" style="margin:2px 4px 2px 0;padding:3px 9px;display:inline-flex;align-items:center">'+esc(c)+' <button class="icon-btn" style="width:20px;height:20px" data-act="cat-del" data-cat="'+esc(c)+'">'+I('x',11)+'</button></span>';}).join('')+
-  '</div></div>'+
-  '</div>'+
-  '<div class="panel" style="margin-top:16px"><div class="panel-head"><h3>Backup, import & reset</h3></div><div class="panel-body">'+
-  '<div class="grid g-2" style="margin-bottom:4px">'+
-  '<div><div class="subhead">Export</div>'+
-  '<div class="split-btns"><button class="btn" data-act="set-export-csv">'+I('dl',15)+' Transactions CSV</button>'+
-  '<button class="btn" data-act="set-export-json">'+I('dl',15)+' Full backup (JSON)</button></div></div>'+
-  '<div><div class="subhead">Import</div>'+
-  '<div class="split-btns">'+
-  '<label class="btn" style="cursor:pointer">'+I('ul',15)+' Add transactions from CSV<input type="file" accept=".csv,text/csv" hidden data-chg="import-csv"></label>'+
-  '<label class="btn" style="cursor:pointer">'+I('ul',15)+' Restore backup (JSON)<input type="file" accept=".json,application/json" hidden data-chg="import-json"></label></div>'+
-  '<div class="note" style="margin-top:10px">CSV import <b>adds</b> rows after a preview. JSON restore <b>replaces everything</b> (including your Google Sheet) after confirmation.</div></div>'+
-  '</div>'+
-  '<div class="subhead" style="margin-top:8px">Reset</div>'+
-  '<div class="split-btns"><button class="btn" data-act="set-reset-demo">'+I('refresh',15)+' Reset to demo data</button>'+
-  '<button class="btn btn-danger" data-act="set-wipe">'+I('trash',15)+' Erase everything</button></div>'+
-  (Sync.url?'<div class="note orange" style="margin-top:10px">These also change your Google Sheet.</div>':'')+
-  '</div></div>'+
-  '<div class="panel" style="margin-top:16px"><div class="panel-head"><h3>Good To Know</h3></div><div class="panel-body"><div class="note">No bank connections or shared logins. Keep your app link private: anyone with it can see your data.</div></div></div>';
+  backupPanelHTML()+
+  '<div style="text-align:center;margin:12px 0 0">'+
+    (state.isDemo?'<button class="link" data-act="set-wipe">Clear sample data</button>':'<button class="link" style="color:var(--red)" data-act="set-wipe">Erase all my data</button>')+
+  '</div>';
 };
 

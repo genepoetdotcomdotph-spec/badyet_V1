@@ -731,10 +731,26 @@ function syncPlanBudgets(k,removed){
   p.lines.filter(l=>l.group!=='savings').forEach(function(l){
     const amt=lineAmt(l,p.income);const b=state.budgets.find(x=>x.month===k&&x.scope==='monthly'&&x.category===l.name);
     if(b){if(b.amount!==amt||!!b.rollover!==!!l.rollover){b.amount=amt;b.rollover=!!l.rollover;n++;}}
-    else{state.budgets.push({id:uid('BUD'),month:k,category:l.name,amount:amt,scope:'monthly',rollover:!!l.rollover});n++;}});
+    else{state.budgets.push({id:budgetId(k,l.name),month:k,category:l.name,amount:amt,scope:'monthly',rollover:!!l.rollover});n++;}});
   (removed||[]).forEach(function(name){const before=state.budgets.length;
     state.budgets=state.budgets.filter(x=>!(x.month===k&&x.scope==='monthly'&&x.category===name));n+=before-state.budgets.length;});
   return n;
+}
+/* Two phones that both opened a new payday month used to create two sets of budget rows.
+   Keep one row per month + category + period; the copy that matches the plan line wins, else the first. */
+function repairDuplicateBudgets(){
+  const seen={},keep=[],plan=hasPlan()?state.plan:null;let removed=0;
+  const groups={};
+  state.budgets.forEach(function(b){const key=b.month+'|'+b.scope+'|'+b.category;(groups[key]=groups[key]||[]).push(b);});
+  Object.keys(groups).forEach(function(key){
+    const g=groups[key];if(g.length<2){keep.push(g[0]);return;}
+    const l=plan&&plan.lines.find(x=>x.name===g[0].category&&x.group!=='savings');
+    const want=l?lineAmt(l,plan.income):null;
+    const best=g.find(b=>want!=null&&Math.abs(b.amount-want)<0.01)||g[0];
+    keep.push(best);removed+=g.length-1;
+  });
+  if(removed){state.budgets=keep;clearBudgetMemo&&clearBudgetMemo();}
+  return removed;
 }
 /* A new payday month with no budgets yet gets them from the plan. */
 function ensurePlanBudgets(){
