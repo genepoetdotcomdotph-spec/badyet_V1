@@ -737,24 +737,24 @@ function bucketTanksHTML(m){
     '</div></section>';
 }
 RENDER.dashboard=function(){
-  const m=monthBuckets(ui.month);
+  const m=monthBuckets('all');
   const over=m.left<0;
   const base=Math.max(m.income,m.spent,1);
   const pct=v=>m.income>0?Math.round(v/m.income*100)+'%':'';
-  const recent=monthTxns(ui.month).slice().sort(function(a,b){return a.date<b.date?1:a.date>b.date?-1:0;}).slice(0,6);
+  const recent=monthTxns('all').slice().sort(function(a,b){return a.date<b.date?1:a.date>b.date?-1:0;}).slice(0,6);
   return '<div class="panel bk-card">'+
-    '<div class="bk-left'+(over?' over':'')+'"><div><div class="lb">'+(over?'Over by':'Left this month')+'</div>'+
+    '<div class="bk-left'+(over?' over':'')+'"><div><div class="lb">'+(over?'Over by':'Money left')+'</div>'+
       '<div class="bk-v num">'+(over?'−':'')+money(Math.abs(m.left))+'</div>'+
       '<div class="bk-sub">'+(m.income>0?'from '+money(m.income)+' income':'Add your income to start')+'</div></div></div>'+
   '</div>'+
   bucketTanksHTML(m)+
   '<div class="panel recent" style="margin-top:12px"><div class="panel-head"><h3>Recent</h3>'+(recent.length?'<button class="link" style="margin-left:auto" data-act="nav" data-sec="history">See all</button>':'')+'</div><div class="panel-body" style="padding-top:0">'+
-    (recent.length?recent.map(txRow).join(''):'<div class="empty">Nothing added this month yet.<br>Tap the <b>Income</b> tank when you get paid, then the other tanks as you spend.</div>')+
+    (recent.length?recent.map(txRow).join(''):'<div class="empty">Nothing added yet.<br>Tap the <b>Income</b> tank when you get paid, then the other tanks as you spend.</div>')+
   '</div></div>';
 };
 RENDER.history=function(){
   const h=ui.hist;const q=(h.q||'').trim().toLowerCase();
-  let list=monthTxns(ui.month).filter(function(t){
+  let list=monthTxns('all').filter(function(t){
     if(h.b==='income'&&t.type!=='income')return false;
     if(h.b&&h.b!=='income'&&bucketOf(t)!==h.b)return false;
     if(q&&(String(t.description)+' '+txLabel(t)).toLowerCase().indexOf(q)<0)return false;
@@ -768,7 +768,7 @@ RENDER.history=function(){
       return '<button data-act="hist-bucket" data-b="'+x[0]+'"'+(h.b===x[0]?' class="on"':'')+'>'+x[1]+'</button>';}).join('')+'</div>'+
     '<input class="inp" data-inp="hist-q" placeholder="Search (e.g. Jollibee)" aria-label="Search" value="'+esc(h.q||'')+'">'+
     '<div class="hist-count">'+list.length+' entr'+(list.length===1?'y':'ies')+(h.b?' · total '+money(Math.abs(tot)):'')+'</div>'+
-    (rows||'<div class="empty">Nothing here for this month.</div>')+
+    (rows||'<div class="empty">Nothing here yet.</div>')+
   '</div></div>';
 };
 RENDER.transactions=function(){

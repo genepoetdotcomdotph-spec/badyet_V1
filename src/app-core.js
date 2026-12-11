@@ -581,7 +581,7 @@ function accountBalance(id,cutoff){
 const availableCash=cutoff=>state.accounts.filter(a=>!a.archived&&ASSETS.includes(a.type)).reduce((s,a)=>s+accountBalance(a.id,cutoff),0);
 const totalDebt=cutoff=>state.accounts.filter(a=>!a.archived&&LIABS.includes(a.type)).reduce((s,a)=>s+accountBalance(a.id,cutoff),0);
 const txnsIn=(from,to)=>state.transactions.filter(t=>(!from||t.date>=from)&&(!to||t.date<=to));
-const monthTxns=k=>txnsIn(monthStart(k),monthEnd(k));
+const monthTxns=k=>k==='all'?state.transactions.slice():txnsIn(monthStart(k),monthEnd(k));  // 'all' = the continuous running total
 const sumBy=(tx,type)=>round2(tx.filter(t=>t.type===type).reduce((s,t)=>s+t.amount,0));
 function periodSummary(tx){const income=sumBy(tx,'income'),gross=sumBy(tx,'expense'),refunds=sumBy(tx,'refund');
   return{income:income,gross:gross,refunds:refunds,netExpense:round2(gross-refunds),net:round2(income-gross+refunds),
